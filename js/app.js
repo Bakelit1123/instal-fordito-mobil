@@ -48,7 +48,7 @@ const IS_SCREEN_SUPPORTED = Boolean(
 );
 
 const APK_RELEASE_API = 'https://api.github.com/repos/Bakelit1123/instal-fordito-mobil/releases/latest';
-const APK_CURRENT_TAG = 'v2.3.1';
+const APK_CURRENT_TAG = 'v2.3.2';
 
 const DEFAULT_SETTINGS = {
   settingsRev: 3,

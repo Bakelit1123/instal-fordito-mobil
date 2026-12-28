@@ -133,7 +133,7 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             allowFileAccess = false
             allowContentAccess = true
-            userAgentString = "$userAgentString InstalForditoMobilAPK/2.3.1"
+            userAgentString = "$userAgentString InstalForditoMobilAPK/2.3.2"
         }
 
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
@@ -220,7 +220,7 @@ class MainActivity : AppCompatActivity() {
     inner class AndroidBridge {
 
         @JavascriptInterface fun isNativeApp(): Boolean = true
-        @JavascriptInterface fun getAppVersion(): String = "Android APK v2.3.1"
+        @JavascriptInterface fun getAppVersion(): String = "Android APK v2.3.2"
         @JavascriptInterface fun getDeviceId(): String = computeDeviceId()
 
         @JavascriptInterface fun isScreenCaptureSupported(): Boolean = true
