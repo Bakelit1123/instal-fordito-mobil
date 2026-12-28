@@ -36,7 +36,7 @@ const LS_SETTINGS_KEY = 'ifc_mob_settings_v1';
 
 const DEFAULT_SETTINGS = {
   mode: 'camera', // 'camera' | 'mic'
-  voiceURI: 'auto',
+  voiceURI: 'online-mp3',
   sourceLang: 'en',
   activeGame: 'PS5/Xbox • GTA 6',
   rate: 1.10,
@@ -75,7 +75,14 @@ let micStt = null;
 function loadSettings() {
   try {
     const raw = localStorage.getItem(LS_SETTINGS_KEY);
-    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (raw) {
+      const parsed = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      // Auto-upgrade legacy 'auto' to universal online-mp3 so audio works on every device!
+      if (!parsed.voiceURI || parsed.voiceURI === 'auto') {
+        parsed.voiceURI = 'online-mp3';
+      }
+      return parsed;
+    }
   } catch {}
   return { ...DEFAULT_SETTINGS };
 }
@@ -665,24 +672,29 @@ function switchTab(tabId) {
 // ===== BOOTSTRAP & EVENT BINDING =====
 function populateVoiceSelect(voices) {
   const sel = $('sel-voice');
-  const cur = state.settings.voiceURI || 'auto';
+  const cur = state.settings.voiceURI || 'online-mp3';
   sel.innerHTML = '';
 
-  const autoOpt = document.createElement('option');
-  autoOpt.value = 'auto';
-  autoOpt.textContent = voices.length > 0
-    ? `✨ Automatikus (Legjobb magyar: ${voices[0].name})`
-    : '✨ Automatikus (Alapértelmezett magyar)';
-  sel.appendChild(autoOpt);
+  const onlineOpt = document.createElement('option');
+  onlineOpt.value = 'online-mp3';
+  onlineOpt.textContent = '🌐 Online Magyar Hang (Ajánlott – minden telefonon szól!)';
+  sel.appendChild(onlineOpt);
 
-  for (const v of voices) {
-    const o = document.createElement('option');
-    o.value = v.voiceURI;
-    o.textContent = `${v.name} (${v.lang})`;
-    sel.appendChild(o);
+  if (voices.length > 0) {
+    const devAuto = document.createElement('option');
+    devAuto.value = 'device-auto';
+    devAuto.textContent = `📱 Telefon beépített magyar hangja (${voices[0].name})`;
+    sel.appendChild(devAuto);
+
+    for (const v of voices) {
+      const o = document.createElement('option');
+      o.value = v.voiceURI;
+      o.textContent = `📱 ${v.name} (${v.lang})`;
+      sel.appendChild(o);
+    }
   }
 
-  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : 'auto';
+  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : 'online-mp3';
 }
 
 function enterMainApp(license) {
@@ -919,7 +931,7 @@ async function initApp() {
   $('chk-gemini-vision').onchange = (e) => { state.settings.useGeminiVision = e.target.checked; saveSettings(); syncEngineSettings(); };
 
   $('btn-test-voice').onclick = () => {
-    tts.unlockAudio();
+    tts.unlockAudio(true);
     syncEngineSettings();
     tts.speak('Szia Jason! Üdv Vice Cityben, a mobilos magyar szinkron tökéletesen működik!', 'female');
     toast('🔊 Magyar teszthang lejátszása...', 'ok');

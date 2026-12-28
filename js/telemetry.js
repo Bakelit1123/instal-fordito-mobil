@@ -5,7 +5,7 @@
 
 import { getDeviceId } from './license.js';
 
-export const APP_VERSION = 'Mobil v1.0.0';
+export const APP_VERSION = 'Mobil v1.0.1';
 const CLIENT_TAG = 'IFC-LIVE-V1';
 
 const TELEMETRY_CFG_URL =
