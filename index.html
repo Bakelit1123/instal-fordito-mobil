@@ -23,7 +23,7 @@
       <div class="act-hero">
         <img src="./assets/icon-192.png" alt="Instal Fordito" />
         <h1>Instal Fordito Comentáral</h1>
-        <p>📱 Mobil &amp; Konzol Kiadás (PS5 • Xbox • Switch) • v2.1.0</p>
+        <p>📱 Mobil &amp; Konzol Kiadás (PS5 • Xbox • Switch) • v2.2.0</p>
       </div>
 
       <div id="apk-download-act" class="install-banner" style="margin: 0 0 12px 0; background: linear-gradient(135deg, rgba(34,229,139,0.18), rgba(0,215,245,0.16)); border-color: rgba(34,229,139,0.55);">
@@ -100,7 +100,7 @@
           <div style="min-width:0;">
             <div class="brand-title">Instal Fordito Mobil</div>
             <div class="brand-sub">
-              <span>PS5 / Xbox • v2.1.0</span>
+              <span>PS5 / Xbox • v2.2.0</span>
               <span id="hdr-tier-pill" class="pill vip">👑 VIP</span>
             </div>
           </div>
@@ -114,12 +114,17 @@
       </div>
     </header>
 
-    <div id="apk-update-banner" class="install-banner hidden" style="background: linear-gradient(135deg, rgba(34,229,139,0.18), rgba(255,59,141,0.18)); border-color: rgba(34,229,139,0.55);">
-      <div class="install-banner-text">
-        <strong id="apk-update-title">🆕 Új Android frissítés érhető el!</strong>
-        Kattints a gombra a legfrissebb .apk letöltéséhez.
+    <div id="apk-update-banner" class="install-banner hidden" style="flex-direction:column; align-items:stretch; gap:8px; background: linear-gradient(135deg, rgba(34,229,139,0.18), rgba(255,59,141,0.18)); border-color: rgba(34,229,139,0.55);">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <div class="install-banner-text">
+          <strong id="apk-update-title">🆕 Új Android frissítés érhető el!</strong>
+          <span id="apk-update-sub">1 koppintással frissül — a licenced és beállításaid megmaradnak!</span>
+        </div>
+        <button id="btn-apk-update" class="btn btn-start btn-sm" style="font-size:12px; padding:8px 11px; flex-shrink:0;">⬇ Frissítés</button>
       </div>
-      <button id="btn-apk-update" class="btn btn-start btn-sm" style="font-size:12px; padding:8px 11px;">⬇ Frissítés</button>
+      <div id="apk-banner-progress-wrap" class="hidden" style="height:6px; background:rgba(255,255,255,0.14); border-radius:99px; overflow:hidden;">
+        <div id="apk-banner-progress" style="height:100%; width:0%; background:linear-gradient(90deg, var(--cyan), var(--green)); transition:width 0.15s ease;"></div>
+      </div>
     </div>
 
     <div id="main-install-banner" class="install-banner hidden">
@@ -387,6 +392,23 @@
         </div>
       </div>
 
+      <div id="apk-updater-card" class="card hidden" style="border-color: rgba(0,215,245,0.45);">
+        <div class="card-title" style="color:var(--cyan);">
+          <span>🔄 Online Frissítés (Android App)</span>
+          <span id="apk-cur-ver" class="pill live">v2.2.0</span>
+        </div>
+        <div id="apk-upd-status" style="font-size:13px; color:#dcd8f5; margin-bottom:10px;">
+          A frissítés közvetlenül az appon belül történik — a licenckulcsod és beállításaid megmaradnak!
+        </div>
+        <div id="apk-dl-progress-wrap" class="hidden" style="height:8px; background:rgba(255,255,255,0.12); border-radius:99px; overflow:hidden; margin-bottom:10px;">
+          <div id="apk-dl-progress-bar" style="height:100%; width:0%; background:linear-gradient(90deg, var(--cyan), var(--green)); transition:width 0.15s ease;"></div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button id="btn-check-apk-update" class="btn btn-cyan btn-sm" style="flex:1;">🔍 Frissítés keresése</button>
+          <button id="btn-install-apk-now" class="btn btn-start btn-sm hidden" style="flex:1;">⬇ Frissítés telepítése MOST</button>
+        </div>
+      </div>
+
       <div id="apk-download-lic" class="card" style="border-color: rgba(34,229,139,0.45);">
         <div class="card-title" style="color:var(--green);">🤖 Android App (.apk) — Valódi Emberi Hang!</div>
         <p style="margin:0 0 10px; font-size:13px; color:#dcd8f5;">
@@ -428,7 +450,7 @@
       </div>
 
       <div class="footer-brand">
-        Instal Fordito Comentáral • Mobil v2.1.0<br />
+        Instal Fordito Comentáral • Mobil v2.2.0<br />
         Készítette: <strong>Bak3lit</strong> • 💬 Discord: Hamarosan
       </div>
     </main>

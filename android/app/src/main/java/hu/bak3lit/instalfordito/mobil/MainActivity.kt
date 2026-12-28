@@ -32,6 +32,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var edgeTts: EdgeTtsPlayer
     private lateinit var nativeOcr: NativeOcrEngine
     private lateinit var nativeMic: NativeMicEngine
+    private lateinit var apkUpdater: ApkUpdater
     private val dialogueExec = Executors.newCachedThreadPool()
     private val activeDialogueReq = AtomicInteger(0)
 
@@ -69,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         nativeMic = NativeMicEngine(this) { type, text ->
             runJs("window.__onNativeMic && window.__onNativeMic(${JSONObject.quote(type)}, ${JSONObject.quote(text)});")
         }
+        apkUpdater = ApkUpdater(this)
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -86,7 +88,7 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             allowFileAccess = false
             allowContentAccess = true
-            userAgentString = "$userAgentString InstalForditoMobilAPK/2.1.0"
+            userAgentString = "$userAgentString InstalForditoMobilAPK/2.2.0"
         }
 
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
@@ -173,8 +175,15 @@ class MainActivity : AppCompatActivity() {
     inner class AndroidBridge {
 
         @JavascriptInterface fun isNativeApp(): Boolean = true
-        @JavascriptInterface fun getAppVersion(): String = "Android APK v2.1.0"
+        @JavascriptInterface fun getAppVersion(): String = "Android APK v2.2.0"
         @JavascriptInterface fun getDeviceId(): String = computeDeviceId()
+
+        @JavascriptInterface
+        fun downloadAndInstallApk(apkUrl: String) {
+            apkUpdater.downloadAndInstall(apkUrl) { pct, status, done, error ->
+                runJs("window.__onApkUpdateProgress && window.__onApkUpdateProgress($pct, ${JSONObject.quote(status)}, $done, $error);")
+            }
+        }
 
         @JavascriptInterface
         fun speakEdge(text: String, voiceName: String, ratePercent: Int, pitchHz: Int, volume: Float) {
@@ -280,8 +289,16 @@ class MainActivity : AppCompatActivity() {
         else super.onBackPressed()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::apkUpdater.isInitialized) {
+            apkUpdater.resumePendingInstallIfAllowed()
+        }
+    }
+
     override fun onDestroy() {
         dialogueExec.shutdownNow()
+        if (::apkUpdater.isInitialized) apkUpdater.release()
         edgeTts.release()
         nativeMic.release()
         nativeOcr.release()

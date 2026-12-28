@@ -42,7 +42,7 @@ const IS_NATIVE_APK = Boolean(
 );
 
 const APK_RELEASE_API = 'https://api.github.com/repos/Bakelit1123/instal-fordito-mobil/releases/latest';
-const APK_CURRENT_TAG = 'v2.1.0';
+const APK_CURRENT_TAG = 'v2.2.0';
 
 const DEFAULT_SETTINGS = {
   mode: 'camera', // 'camera' | 'mic'
@@ -74,7 +74,10 @@ const state = {
   heartbeatInterval: null,
   lockoutPollInterval: null,
   promoTickInterval: null,
-  secondsSinceSave: 0
+  secondsSinceSave: 0,
+  latestApkUrl: '',
+  latestApkTag: '',
+  isDownloadingUpdate: false
 };
 
 const $ = (id) => document.getElementById(id);
@@ -138,7 +141,12 @@ function setupPwaInstall() {
     $('act-install-banner')?.classList.add('hidden');
     $('main-install-banner')?.classList.add('hidden');
     $('btn-hdr-install')?.classList.add('hidden');
-    checkApkUpdate();
+    $('apk-updater-card')?.classList.remove('hidden');
+    $('apk-cur-ver').textContent = APK_CURRENT_TAG;
+    $('btn-check-apk-update').onclick = () => checkApkUpdate(true);
+    $('btn-install-apk-now').onclick = () => startInAppApkUpdate();
+    $('btn-apk-update').onclick = () => startInAppApkUpdate();
+    checkApkUpdate(false);
     return;
   }
 
@@ -192,25 +200,69 @@ function setupPwaInstall() {
   $('btn-install-lic').addEventListener('click', triggerInstall);
 }
 
-async function checkApkUpdate() {
+function startInAppApkUpdate() {
+  if (!state.latestApkUrl || state.isDownloadingUpdate) return;
+  if (typeof window.AndroidBridge?.downloadAndInstallApk === 'function') {
+    state.isDownloadingUpdate = true;
+    $('btn-apk-update').disabled = true;
+    $('btn-install-apk-now').disabled = true;
+    $('btn-check-apk-update').disabled = true;
+    $('apk-banner-progress-wrap')?.classList.remove('hidden');
+    $('apk-dl-progress-wrap')?.classList.remove('hidden');
+    $('apk-update-sub').textContent = 'Letöltés indítása...';
+    $('apk-upd-status').textContent = 'Letöltés indítása...';
+    try {
+      window.AndroidBridge.downloadAndInstallApk(state.latestApkUrl);
+    } catch (e) {
+      state.isDownloadingUpdate = false;
+      $('btn-apk-update').disabled = false;
+      $('btn-install-apk-now').disabled = false;
+      $('btn-check-apk-update').disabled = false;
+      toast('Frissítési hiba: ' + (e?.message || ''), 'err');
+    }
+  } else if (window.AndroidBridge?.openExternalUrl) {
+    window.AndroidBridge.openExternalUrl(state.latestApkUrl);
+  } else {
+    window.open(state.latestApkUrl, '_blank');
+  }
+}
+
+async function checkApkUpdate(manual = false) {
+  if (manual) {
+    $('apk-upd-status').textContent = '🔍 Új verzió keresése...';
+  }
   try {
     const r = await fetch(`${APK_RELEASE_API}?t=${Date.now()}`, { cache: 'no-store' });
-    if (!r.ok) return;
+    if (!r.ok) {
+      if (manual) {
+        $('apk-upd-status').textContent = 'Nem sikerült elérni a frissítési szervert.';
+        toast('Frissítés ellenőrzés sikertelen.', 'err');
+      }
+      return;
+    }
     const rel = await r.json();
     const tag = String(rel?.tag_name || '').trim();
     const asset = (rel?.assets || []).find((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
     if (tag && asset?.browser_download_url && compareSemver(tag, APK_CURRENT_TAG) > 0) {
+      state.latestApkUrl = asset.browser_download_url;
+      state.latestApkTag = tag;
       $('apk-update-title').textContent = `🆕 Új Android frissítés: ${tag}!`;
+      $('apk-update-sub').textContent = '1 koppintással frissül — a licenced és beállításaid megmaradnak!';
       $('apk-update-banner').classList.remove('hidden');
-      $('btn-apk-update').onclick = () => {
-        if (window.AndroidBridge?.openExternalUrl) {
-          window.AndroidBridge.openExternalUrl(asset.browser_download_url);
-        } else {
-          window.open(asset.browser_download_url, '_blank');
-        }
-      };
+      $('btn-install-apk-now').textContent = `⬇ Telepítés (${tag})`;
+      $('btn-install-apk-now').classList.remove('hidden');
+      $('apk-upd-status').textContent = `🎉 Elérhető új verzió: ${tag}! Koppints alul a telepítéshez.`;
+      if (manual) toast(`🆕 Új verzió érhető el: ${tag}!`, 'ok');
+    } else if (manual) {
+      $('apk-upd-status').textContent = `✓ A legfrissebb verziót használod (${APK_CURRENT_TAG})!`;
+      toast(`✓ Naprakész vagy (${APK_CURRENT_TAG})!`, 'ok');
     }
-  } catch {}
+  } catch {
+    if (manual) {
+      $('apk-upd-status').textContent = 'Hálózati hiba frissítés keresése közben.';
+      toast('Hálózati hiba.', 'err');
+    }
+  }
 }
 
 function compareSemver(a, b) {
@@ -902,6 +954,26 @@ async function initApp() {
           list.prepend(warn);
           while (list.children.length > 35) list.lastChild.remove();
         }
+      }
+    };
+
+    window.__onApkUpdateProgress = (pct, status, done, isErr) => {
+      const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+      const bBar = $('apk-banner-progress');
+      const lBar = $('apk-dl-progress-bar');
+      if (bBar) bBar.style.width = `${clamped}%`;
+      if (lBar) lBar.style.width = `${clamped}%`;
+      if (status) {
+        $('apk-update-sub').textContent = status;
+        $('apk-upd-status').textContent = status;
+      }
+      if (done) {
+        state.isDownloadingUpdate = false;
+        $('btn-apk-update').disabled = false;
+        $('btn-install-apk-now').disabled = false;
+        $('btn-check-apk-update').disabled = false;
+        if (isErr) toast(status || 'Frissítési hiba!', 'err');
+        else if (clamped >= 100) toast('✓ Frissítés letöltve — koppints a Telepítés / Frissítés gombra!', 'ok');
       }
     };
   }
