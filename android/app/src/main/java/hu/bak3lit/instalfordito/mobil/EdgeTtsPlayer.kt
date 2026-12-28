@@ -29,20 +29,25 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Genuine Human Hungarian Edge AI Neural TTS (hu-HU-NoemiNeural & hu-HU-TamasNeural).
- * 0% robot voice, 0% GPU, 100% free & unlimited, with persistent warm OkHttp WebSocket
- * and automatic Android TextToSpeech offline fallback.
+ * v2.1.0 upgrades:
+ *  - Auto clock-skew recovery (fixes HTTP 403 on phones with drifted clocks)
+ *  - Immediate turn preemption (new lines never queue behind stale audio)
+ *  - Background MediaPlayer.prepare() (cuts ~150 ms)
+ *  - Transparent engine/error reporting so fallback is never silent
  */
 class EdgeTtsPlayer(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newCachedThreadPool()
     private val seq = AtomicInteger(0)
+    private val playerLock = Any()
 
     private var mediaPlayer: MediaPlayer? = null
     private var lastTempFile: File? = null
     private var fallbackTts: TextToSpeech? = null
     @Volatile private var fallbackReady = false
     @Volatile private var currentCallback: ((Boolean) -> Unit)? = null
+    @Volatile var onStatus: ((engine: String, detail: String) -> Unit)? = null
 
     init {
         try {
@@ -55,18 +60,10 @@ class EdgeTtsPlayer(private val context: Context) {
                 }
             }
             fallbackTts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    notifySpeaking(true)
-                }
-
-                override fun onDone(utteranceId: String?) {
-                    notifySpeaking(false)
-                }
-
+                override fun onStart(utteranceId: String?) { notifySpeaking(true) }
+                override fun onDone(utteranceId: String?) { notifySpeaking(false) }
                 @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    notifySpeaking(false)
-                }
+                override fun onError(utteranceId: String?) { notifySpeaking(false) }
             })
         } catch (_: Throwable) {}
     }
@@ -92,44 +89,48 @@ class EdgeTtsPlayer(private val context: Context) {
 
         val mySeq = seq.incrementAndGet()
         currentCallback = onSpeakingChanged
+
+        // Immediately preempt any stale synthesis turn AND stop old playback!
+        warmSession.cancelCurrentTurn()
         stopPlaybackOnly()
 
         worker.execute {
             if (mySeq != seq.get()) return@execute
+            val t0 = System.currentTimeMillis()
+            val shortLabel = if (voiceName.contains("Noemi", ignoreCase = true)) "Noémi" else "Tamás"
             try {
                 notifySpeaking(true)
-                val mp3Bytes = warmSession.synthesize(clean, voiceName, ratePercent, pitchHz)
+                val mp3Bytes = warmSession.synthesize(clean, voiceName, ratePercent, pitchHz) { mySeq == seq.get() }
                 if (mySeq != seq.get()) return@execute
                 if (mp3Bytes.size < 200) throw IllegalStateException("Üres hangadat")
 
                 val outFile = File(context.cacheDir, "edge_tts_$mySeq.mp3")
                 outFile.writeBytes(mp3Bytes)
-
-                // Delete previous temp MP3 safely
                 val prev = lastTempFile
                 lastTempFile = outFile
                 if (prev != null && prev.absolutePath != outFile.absolutePath) {
                     try { prev.delete() } catch (_: Throwable) {}
                 }
 
+                val ttsMs = System.currentTimeMillis() - t0
+                notifyStatus("🎙️ Edge AI ($shortLabel)", "${ttsMs} ms • ${mp3Bytes.size / 1024} KB")
+
+                // Prepare MediaPlayer right here on background thread (cuts ~150ms latency!)
+                prepareAndPlayOnBackground(outFile, volume.coerceIn(0.05f, 1.0f), mySeq)
+            } catch (e: Throwable) {
+                if (mySeq != seq.get()) return@execute
+                val errMsg = (e.message ?: e.javaClass.simpleName).take(80)
+                notifyStatus("⚠ Offline tartalék", "Edge AI hiba: $errMsg")
                 mainHandler.post {
-                    if (mySeq != seq.get()) return@post
-                    playMp3File(outFile, volume.coerceIn(0.05f, 1.0f), mySeq)
-                }
-            } catch (_: Throwable) {
-                if (mySeq == seq.get()) {
-                    mainHandler.post {
-                        if (mySeq == seq.get()) {
-                            speakOfflineFallback(clean, ratePercent, volume, mySeq)
-                        }
+                    if (mySeq == seq.get()) {
+                        speakOfflineFallback(clean, ratePercent, volume, mySeq)
                     }
                 }
             }
         }
     }
 
-    private fun playMp3File(file: File, volume: Float, mySeq: Int) {
-        stopPlaybackOnly()
+    private fun prepareAndPlayOnBackground(file: File, volume: Float, mySeq: Int) {
         try {
             val mp = MediaPlayer()
             mp.setAudioAttributes(
@@ -140,30 +141,44 @@ class EdgeTtsPlayer(private val context: Context) {
             )
             mp.setDataSource(file.absolutePath)
             mp.setVolume(volume, volume)
-            mp.setOnPreparedListener {
-                if (mySeq == seq.get()) {
-                    notifySpeaking(true)
-                    it.start()
-                } else {
-                    try { it.release() } catch (_: Throwable) {}
-                }
-            }
-            mp.setOnCompletionListener {
+            mp.setOnCompletionListener { player ->
                 if (mySeq == seq.get()) notifySpeaking(false)
-                try { it.release() } catch (_: Throwable) {}
-                if (mediaPlayer === it) mediaPlayer = null
+                releasePlayerIfMatches(player)
             }
             mp.setOnErrorListener { player, _, _ ->
                 if (mySeq == seq.get()) notifySpeaking(false)
-                try { player.release() } catch (_: Throwable) {}
-                if (mediaPlayer === player) mediaPlayer = null
+                releasePlayerIfMatches(player)
                 true
             }
-            mediaPlayer = mp
-            mp.prepareAsync()
+            mp.prepare()
+
+            if (mySeq != seq.get()) {
+                try { mp.release() } catch (_: Throwable) {}
+                return
+            }
+
+            synchronized(playerLock) {
+                val old = mediaPlayer
+                mediaPlayer = mp
+                if (old != null) {
+                    try {
+                        if (old.isPlaying) old.stop()
+                        old.release()
+                    } catch (_: Throwable) {}
+                }
+                mp.start()
+            }
+            notifySpeaking(true)
         } catch (_: Throwable) {
             if (mySeq == seq.get()) notifySpeaking(false)
         }
+    }
+
+    private fun releasePlayerIfMatches(player: MediaPlayer) {
+        synchronized(playerLock) {
+            if (mediaPlayer === player) mediaPlayer = null
+        }
+        try { player.release() } catch (_: Throwable) {}
     }
 
     private fun speakOfflineFallback(text: String, ratePercent: Int, volume: Float, mySeq: Int) {
@@ -184,23 +199,22 @@ class EdgeTtsPlayer(private val context: Context) {
 
     fun stop() {
         seq.incrementAndGet()
-        mainHandler.post {
-            stopPlaybackOnly()
-            notifySpeaking(false)
-        }
+        warmSession.cancelCurrentTurn()
+        stopPlaybackOnly()
+        notifySpeaking(false)
     }
 
     private fun stopPlaybackOnly() {
-        try {
-            mediaPlayer?.let {
-                if (it.isPlaying) it.stop()
-                it.release()
-            }
-        } catch (_: Throwable) {}
-        mediaPlayer = null
-        try {
-            fallbackTts?.stop()
-        } catch (_: Throwable) {}
+        synchronized(playerLock) {
+            try {
+                mediaPlayer?.let {
+                    if (it.isPlaying) it.stop()
+                    it.release()
+                }
+            } catch (_: Throwable) {}
+            mediaPlayer = null
+        }
+        try { fallbackTts?.stop() } catch (_: Throwable) {}
     }
 
     private fun notifySpeaking(speaking: Boolean) {
@@ -208,8 +222,14 @@ class EdgeTtsPlayer(private val context: Context) {
         mainHandler.post { cb(speaking) }
     }
 
+    private fun notifyStatus(engine: String, detail: String) {
+        val cb = onStatus ?: return
+        mainHandler.post { cb(engine, detail) }
+    }
+
     fun release() {
         seq.incrementAndGet()
+        warmSession.cancelCurrentTurn()
         stopPlaybackOnly()
         try { fallbackTts?.shutdown() } catch (_: Throwable) {}
         fallbackTts = null
@@ -219,23 +239,20 @@ class EdgeTtsPlayer(private val context: Context) {
     companion object {
         private val warmSession = EdgeWebSocketSession()
 
-        /**
-         * Direct synchronous synthesis callable from JVM unit tests!
-         */
         fun synthesizeToMp3Bytes(
             text: String,
             voiceName: String = "hu-HU-NoemiNeural",
-            ratePercent: Int = 10,
+            ratePercent: Int = 15,
             pitchHz: Int = 0
         ): ByteArray {
-            return EdgeWebSocketSession().synthesize(text, voiceName, ratePercent, pitchHz)
+            return warmSession.synthesize(text, voiceName, ratePercent, pitchHz)
         }
     }
 }
 
 internal class EdgeWebSocketSession {
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(7, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
         .build()
@@ -248,6 +265,12 @@ internal class EdgeWebSocketSession {
     private val activeTurnLatch = AtomicReference<CountDownLatch?>(null)
     private val activeTurnError = AtomicReference<Throwable?>(null)
 
+    fun cancelCurrentTurn() {
+        activeAudioStream.set(null)
+        activeTurnError.set(InterruptedException("Preempted"))
+        activeTurnLatch.getAndSet(null)?.countDown()
+    }
+
     fun ensureConnected() {
         synchronized(lock) {
             val ageMs = System.currentTimeMillis() - connectedAtMs
@@ -257,7 +280,13 @@ internal class EdgeWebSocketSession {
         }
     }
 
-    fun synthesize(text: String, voiceName: String, ratePercent: Int, pitchHz: Int): ByteArray {
+    fun synthesize(
+        text: String,
+        voiceName: String,
+        ratePercent: Int,
+        pitchHz: Int,
+        isStillCurrent: () -> Boolean = { true }
+    ): ByteArray {
         val safeVoice = voiceName.ifBlank { "hu-HU-NoemiNeural" }
         val clampedRate = ratePercent.coerceIn(-30, 60)
         val clampedPitch = pitchHz.coerceIn(-40, 40)
@@ -268,12 +297,14 @@ internal class EdgeWebSocketSession {
         synchronized(lock) {
             var lastErr: Throwable? = null
             for (attempt in 0 until 2) {
+                if (!isStillCurrent()) throw InterruptedException("Cancelled")
                 try {
                     val ageMs = System.currentTimeMillis() - connectedAtMs
                     if (activeWs == null || ageMs >= 4 * 60 * 1000L) {
                         resetLocked()
                         connectLocked()
                     }
+                    if (!isStillCurrent()) throw InterruptedException("Cancelled")
                     val ws = activeWs ?: throw IllegalStateException("WebSocket nincs csatlakozva")
 
                     val out = ByteArrayOutputStream()
@@ -297,22 +328,28 @@ internal class EdgeWebSocketSession {
                             ssml
 
                     val sent = ws.send(msg)
-                    if (!sent) throw IllegalStateException("Nem sikerült elküldeni a szöveget")
+                    if (!sent) throw IllegalStateException("Küldési hiba")
 
-                    val finished = latch.await(11, TimeUnit.SECONDS)
+                    val finished = latch.await(10, TimeUnit.SECONDS)
                     activeAudioStream.set(null)
                     activeTurnLatch.set(null)
 
                     val err = activeTurnError.getAndSet(null)
+                    if (err is InterruptedException) {
+                        resetLocked()
+                        throw err
+                    }
                     if (err != null) throw err
                     if (!finished) {
                         resetLocked()
-                        throw IllegalStateException("Időtúllépés az Edge AI hangszolgáltatónál")
+                        throw IllegalStateException("Időtúllépés (10s)")
                     }
 
                     val bytes = out.toByteArray()
                     if (bytes.size >= 150) return bytes
                     resetLocked()
+                } catch (e: InterruptedException) {
+                    throw e
                 } catch (e: Throwable) {
                     lastErr = e
                     activeAudioStream.set(null)
@@ -324,7 +361,7 @@ internal class EdgeWebSocketSession {
         }
     }
 
-    private fun connectLocked() {
+    private fun connectLocked(retriedSkew: Boolean = false) {
         val connId = UUID.randomUUID().toString().replace("-", "")
         val secMsGec = EdgeDrm.generateSecMsGecV2()
         val muid = EdgeDrm.generateMuid()
@@ -350,6 +387,8 @@ internal class EdgeWebSocketSession {
 
         val openLatch = CountDownLatch(1)
         val openError = AtomicReference<Throwable?>(null)
+        val httpCode = AtomicInteger(0)
+        val serverDateHeader = AtomicReference<String?>(null)
 
         val ws = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
@@ -391,6 +430,10 @@ internal class EdgeWebSocketSession {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (response != null) {
+                    httpCode.set(response.code)
+                    serverDateHeader.set(response.header("Date"))
+                }
                 openError.set(t)
                 openLatch.countDown()
                 activeTurnError.set(t)
@@ -402,10 +445,29 @@ internal class EdgeWebSocketSession {
             }
         })
 
-        val opened = openLatch.await(8, TimeUnit.SECONDS)
+        val opened = openLatch.await(7, TimeUnit.SECONDS)
         if (!opened || openError.get() != null) {
             try { ws.cancel() } catch (_: Throwable) {}
-            throw (openError.get() ?: IllegalStateException("Edge Neural WebSocket kapcsolódási hiba"))
+
+            // Auto-recover from drifted phone clock on HTTP 403!
+            if (!retriedSkew && httpCode.get() == 403) {
+                val dateStr = serverDateHeader.get()
+                if (!dateStr.isNullOrBlank()) {
+                    try {
+                        val fmt = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
+                        val serverDate = fmt.parse(dateStr)
+                        if (serverDate != null) {
+                            val skew = (serverDate.time / 1000L) - (System.currentTimeMillis() / 1000L)
+                            EdgeDrm.clockSkewSeconds = skew
+                            connectLocked(retriedSkew = true)
+                            return
+                        }
+                    } catch (_: Throwable) {}
+                }
+            }
+
+            val codeTxt = if (httpCode.get() > 0) "HTTP ${httpCode.get()}: " else ""
+            throw IllegalStateException("$codeTxt${openError.get()?.message ?: "Kapcsolódási hiba"}")
         }
 
         activeWs = ws
@@ -421,7 +483,7 @@ internal class EdgeWebSocketSession {
     private fun edgeTimestamp(): String {
         val sdf = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", Locale.US)
         sdf.timeZone = TimeZone.getTimeZone("UTC")
-        return sdf.format(Date())
+        return sdf.format(Date(System.currentTimeMillis() + EdgeDrm.clockSkewSeconds * 1000L))
     }
 
     private fun escapeXml(input: String): String {

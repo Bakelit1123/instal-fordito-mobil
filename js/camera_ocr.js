@@ -67,6 +67,7 @@ export class CameraOcrController {
 
     this.onSubtitle = callbacks.onSubtitle;         // ({ text, preTranslated }) => void
     this.onStatus = callbacks.onStatus || (() => {});
+    this.onRawOcr = callbacks.onRawOcr || (() => {});
 
     this.stream = null;
     this.videoTrack = null;
@@ -213,16 +214,26 @@ export class CameraOcrController {
 
     this.stopCamera();
 
-    const constraints = {
-      audio: false,
-      video: {
-        facingMode: { ideal: this.facingMode },
-        width: { ideal: 1280 },
-        height: { ideal: 720 }
-      }
-    };
-
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: this.facingMode },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 }
+        }
+      });
+    } catch {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          facingMode: { ideal: this.facingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
+      });
+    }
     this.stream = stream;
     this.videoTrack = stream.getVideoTracks()[0] || null;
     this.video.srcObject = stream;
@@ -372,34 +383,52 @@ export class CameraOcrController {
     const sWidth = clamp((this.roi.w * sw) / scale, 10, vw - sx);
     const sHeight = clamp((this.roi.h * sh) / scale, 10, vh - sy);
 
-    // Optimal OCR dimensions: crisp letters, fast inference
-    const targetW = Math.min(680, Math.max(220, Math.round(sWidth)));
-    const targetH = Math.min(240, Math.max(64, Math.round((sHeight / sWidth) * targetW)));
+    const nativeMlKit = hasNativeMlKitOcr();
+    const useColorDirect = (this.useGeminiVision && this.geminiApiKey) || nativeMlKit;
+
+    // Optimal OCR dimensions: crisp 960px for native ML Kit TV reading, 680px for browser Tesseract
+    const maxW = nativeMlKit ? 960 : 680;
+    const maxH = nativeMlKit ? 320 : 240;
+    const targetW = Math.min(maxW, Math.max(240, Math.round(sWidth)));
+    const targetH = Math.min(maxH, Math.max(72, Math.round((sHeight / sWidth) * targetW)));
 
     this._cropCanvas.width = targetW;
     this._cropCanvas.height = targetH;
     this._cropCtx.drawImage(this.video, sx, sy, sWidth, sHeight, 0, 0, targetW, targetH);
 
-    // Fast 32x8 bright-pixel change gate (~0.3ms)
+    // Brightness-invariant 32x8 mean-centered grayscale fingerprint (~0.3ms)
+    // NEVER skips bright or dim TV screens when native ML Kit / Gemini Vision is active!
     this._fpCtx.drawImage(this._cropCanvas, 0, 0, 32, 8);
     const fpData = this._fpCtx.getImageData(0, 0, 32, 8).data;
-    const thresh = this.threshold;
+    const lumas = new Float32Array(256);
+    let sumLuma = 0;
+    for (let i = 0, p = 0; i < fpData.length; i += 4, p++) {
+      const luma = 0.299 * fpData[i] + 0.587 * fpData[i + 1] + 0.114 * fpData[i + 2];
+      lumas[p] = luma;
+      sumLuma += luma;
+    }
+    const meanLuma = sumLuma / 256;
+
     const fp = new Uint8Array(256);
     let brightCount = 0;
-
-    for (let i = 0, p = 0; i < fpData.length; i += 4, p++) {
-      const r = fpData[i], g = fpData[i + 1], b = fpData[i + 2];
-      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-      const isWhite = luma >= thresh;
-      const isYellow = r >= thresh && g >= thresh * 0.88 && b <= thresh * 0.72;
-      if (isWhite || isYellow) {
-        fp[p] = 1;
-        brightCount++;
+    const thresh = this.threshold;
+    for (let i = 0; i < 256; i++) {
+      if (useColorDirect) {
+        const diff = lumas[i] - meanLuma;
+        fp[i] = diff < -22 ? 0 : (diff < 8 ? 1 : (diff < 32 ? 2 : 3));
+      } else {
+        const r = fpData[i * 4], g = fpData[i * 4 + 1], b = fpData[i * 4 + 2];
+        const isWhite = lumas[i] >= thresh;
+        const isYellow = r >= thresh && g >= thresh * 0.88 && b <= thresh * 0.72;
+        if (isWhite || isYellow) {
+          fp[i] = 1;
+          brightCount++;
+        }
       }
     }
 
-    // If almost no bright subtitle pixels exist (or completely blown-out white screen), skip!
-    if (brightCount < 3 || brightCount > 215) {
+    // Legacy bright-pixel empty skip ONLY for browser Tesseract.js
+    if (!useColorDirect && (brightCount < 3 || brightCount > 215)) {
       this._lastFp = null;
       return { skip: true, reason: 'empty' };
     }
@@ -409,21 +438,21 @@ export class CameraOcrController {
       for (let i = 0; i < 256; i++) {
         if (fp[i] !== this._lastFp[i]) diff++;
       }
-      // Fewer than 6 changed blocks out of 256 -> same subtitle still sitting on TV!
-      if (diff < 6 && Date.now() - this._lastScanUtc < 3500) {
+      const forceMs = useColorDirect ? 1200 : 3000;
+      if (diff < (useColorDirect ? 5 : 6) && Date.now() - this._lastScanUtc < forceMs) {
         return { skip: true, reason: 'unchanged' };
       }
     }
     this._lastFp = fp;
 
     // For Gemini Vision OR Native Google ML Kit: send clean color crop JPEG directly (10x sharper on TVs!)
-    if ((this.useGeminiVision && this.geminiApiKey) || hasNativeMlKitOcr()) {
+    if (useColorDirect) {
       if (this.showDebug) {
         this.debugCanvas.width = targetW;
         this.debugCanvas.height = targetH;
         this.debugCanvas.getContext('2d').drawImage(this._cropCanvas, 0, 0);
       }
-      const dataUrl = this._cropCanvas.toDataURL('image/jpeg', hasNativeMlKitOcr() ? 0.85 : 0.80);
+      const dataUrl = this._cropCanvas.toDataURL('image/jpeg', nativeMlKit ? 0.88 : 0.80);
       return { skip: false, jpegB64: dataUrl.split(',')[1] };
     }
 
@@ -478,6 +507,7 @@ export class CameraOcrController {
         const rawText = await recognizeWithMlKit(frame.jpegB64);
         if (!this.isRunning) return;
         const cleaned = cleanOcrText(rawText, 90);
+        this.onRawOcr(cleaned || (rawText ? rawText.trim().slice(0, 60) : ''));
         if (cleaned && !this._isDuplicate(cleaned)) {
           this._rememberLine(cleaned);
           this.onSubtitle({ text: cleaned, preTranslated: null });
@@ -492,6 +522,7 @@ export class CameraOcrController {
       if (!this.isRunning) return;
 
       const cleaned = cleanOcrText(data?.text || '', data?.confidence || 0);
+      this.onRawOcr(cleaned || '');
       if (cleaned && !this._isDuplicate(cleaned)) {
         this._rememberLine(cleaned);
         this.onSubtitle({ text: cleaned, preTranslated: null });
@@ -535,10 +566,10 @@ function cleanOcrText(raw, confidence) {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Filter out pure HUD numbers / timestamps / tiny noise
+  // Filter out pure HUD numbers / timestamps / tiny noise (allow short replies like "No!", "Hey!", "Wait!")
   const letters = (s.match(/[A-Za-zÁÉÍÓÖŐÚÜŰáéíóöőúüű]/g) || []).length;
-  if (letters < 4) return '';
-  if (letters / Math.max(1, s.length) < 0.52) return '';
+  if (letters < 3) return '';
+  if (letters / Math.max(1, s.length) < 0.48) return '';
 
   // Reject single-letter garbage spam like "I a l t e"
   const words = s.split(/\s+/).filter(Boolean);

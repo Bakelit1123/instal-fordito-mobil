@@ -42,19 +42,20 @@ const IS_NATIVE_APK = Boolean(
 );
 
 const APK_RELEASE_API = 'https://api.github.com/repos/Bakelit1123/instal-fordito-mobil/releases/latest';
-const APK_CURRENT_TAG = 'v2.0.0';
+const APK_CURRENT_TAG = 'v2.1.0';
 
 const DEFAULT_SETTINGS = {
   mode: 'camera', // 'camera' | 'mic'
   voiceURI: hasNativeEdgeTts() ? 'edge-auto' : 'online-mp3',
   sourceLang: 'en',
   activeGame: 'PS5/Xbox • GTA 6',
-  rate: 1.10,
+  rate: 1.15,
   volume: 1.0,
   interruptOnNewLine: true,
   genderPitchShift: true,
+  headphoneMode: false,
   threshold: 165,
-  intervalMs: IS_NATIVE_APK ? 250 : 350,
+  intervalMs: IS_NATIVE_APK ? 200 : 350,
   geminiApiKey: '',
   useGeminiVision: false
 };
@@ -491,6 +492,36 @@ async function processIncomingDialogue(rawText, preTranslated = null) {
   if (!state.isRunning || state.isLockedOut) return;
   const myGen = ++state.lineGen;
 
+  // Fast single-hop native Kotlin pipeline inside APK (HTTP/2 translate + immediate Edge Neural TTS!)
+  if (
+    !preTranslated &&
+    IS_NATIVE_APK &&
+    typeof window.AndroidBridge?.translateAndSpeak === 'function' &&
+    (state.settings.voiceURI === 'edge-auto' ||
+      state.settings.voiceURI === 'hu-HU-NoemiNeural' ||
+      state.settings.voiceURI === 'hu-HU-TamasNeural')
+  ) {
+    $('live-status-label').textContent = '⚡ Fordítás + AI hang...';
+    const ratePct = Math.max(-20, Math.min(55, Math.round(((Number(state.settings.rate) || 1.15) - 1.0) * 100)));
+    const vol = Math.max(0.1, Math.min(1.0, Number(state.settings.volume) || 1.0));
+    const genderShift = Boolean(state.license?.isPro && state.settings.genderPitchShift);
+    const allowGem = Boolean(state.license?.isVip && state.settings.geminiApiKey);
+    try {
+      window.AndroidBridge.translateAndSpeak(
+        rawText,
+        state.settings.sourceLang,
+        state.settings.voiceURI,
+        ratePct,
+        vol,
+        genderShift,
+        state.settings.geminiApiKey || '',
+        allowGem,
+        myGen
+      );
+      return;
+    } catch {}
+  }
+
   try {
     let result = preTranslated;
     if (!result) {
@@ -837,9 +868,43 @@ async function initApp() {
     },
     {
       onSubtitle: ({ text, preTranslated }) => processIncomingDialogue(text, preTranslated),
-      onStatus: (msg) => { $('live-status-label').textContent = msg; }
+      onStatus: (msg) => { $('live-status-label').textContent = msg; },
+      onRawOcr: (txt) => {
+        const pill = $('ocr-raw-pill');
+        if (pill) pill.textContent = txt ? `👁 Kamera látja: ${txt}` : '👁 Kamera látja: — (irányítsd a feliratra)';
+      }
     }
   );
+
+  // Wire native Kotlin dialogue + TTS diagnostics callbacks
+  if (typeof window !== 'undefined') {
+    window.__onNativeDialogue = (reqId, res) => {
+      if (!state.isRunning || reqId !== state.lineGen || !res) return;
+      const genderTag = res.gender === 'female' ? '👩 Noémi' : (res.gender === 'male' ? '👨 Tamás' : `🎙️ ${res.voice || 'Szinkron'}`);
+      $('live-status-label').textContent = `${genderTag} • ${res.engine}`;
+      $('live-latency-label').textContent = `${res.ms} ms`;
+      $('live-hu-text').textContent = res.huText;
+      $('live-src-text').textContent = res.sourceText;
+      appendLog(res);
+    };
+
+    window.__onNativeTtsStatus = (engine, detail) => {
+      const lbl = $('live-status-label');
+      if (lbl && detail) {
+        lbl.textContent = `${engine} • ${detail}`;
+      }
+      if (String(engine || '').includes('⚠')) {
+        const list = $('log-list');
+        if (list) {
+          const warn = document.createElement('div');
+          warn.className = 'log-item warn';
+          warn.textContent = `${engine}: ${detail}`;
+          list.prepend(warn);
+          while (list.children.length > 35) list.lastChild.remove();
+        }
+      }
+    };
+  }
 
   micStt = new MicSttController({
     onFinalText: (txt) => processIncomingDialogue(txt, null),
@@ -866,6 +931,13 @@ async function initApp() {
   $('lbl-vol').textContent = `${Math.round(state.settings.volume * 100)}%`;
   $('chk-interrupt').checked = state.settings.interruptOnNewLine;
   $('chk-gender-voice').checked = state.settings.genderPitchShift;
+  $('chk-headphones').checked = Boolean(
+    state.settings.headphoneMode ||
+    (IS_NATIVE_APK && window.AndroidBridge?.isHeadphonesConnected?.())
+  );
+  if (IS_NATIVE_APK && window.AndroidBridge?.setHeadphoneMode) {
+    try { window.AndroidBridge.setHeadphoneMode(Boolean(state.settings.headphoneMode)); } catch {}
+  }
   $('rng-thresh').value = state.settings.threshold;
   $('lbl-thresh').textContent = String(state.settings.threshold);
   $('rng-interval').value = state.settings.intervalMs;
@@ -999,6 +1071,14 @@ async function initApp() {
   };
   $('chk-interrupt').onchange = (e) => { state.settings.interruptOnNewLine = e.target.checked; saveSettings(); syncEngineSettings(); };
   $('chk-gender-voice').onchange = (e) => { state.settings.genderPitchShift = e.target.checked; saveSettings(); syncEngineSettings(); };
+  $('chk-headphones').onchange = (e) => {
+    state.settings.headphoneMode = e.target.checked;
+    saveSettings();
+    if (IS_NATIVE_APK && window.AndroidBridge?.setHeadphoneMode) {
+      try { window.AndroidBridge.setHeadphoneMode(e.target.checked); } catch {}
+    }
+    toast(e.target.checked ? '🎧 Füles mód aktív (0 kihagyás)!' : '🔊 Hangszóró mód (visszhang-szűrő aktív)', 'ok');
+  };
   $('rng-thresh').oninput = (e) => {
     state.settings.threshold = parseInt(e.target.value, 10);
     $('lbl-thresh').textContent = String(state.settings.threshold);

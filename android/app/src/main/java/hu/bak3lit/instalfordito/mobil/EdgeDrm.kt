@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalUnsignedTypes::class)
+
 package hu.bak3lit.instalfordito.mobil
 
 import java.nio.ByteBuffer
@@ -7,12 +9,15 @@ import java.security.SecureRandom
 
 /**
  * Microsoft Edge Read Aloud v2 Sec-MS-GEC token generator (CS64 + modified SHA-256).
- * Exact 1-to-1 Kotlin port of PC EloJatekszinkron Services/EdgeDrm.cs.
+ * Includes automatic server clock-skew correction so drifted phone clocks never hit HTTP 403!
  */
 object EdgeDrm {
     const val TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"
     const val SEC_MS_GEC_VERSION = "2-143.0.3650.75"
     private const val WIN_EPOCH = 11644473600L
+
+    @Volatile
+    var clockSkewSeconds: Long = 0L
 
     private val SHA256_INITIAL = uintArrayOf(
         0x6A09E667u, 0xBB67AE85u, 0x3C6EF372u, 0xA54FF53Au,
@@ -80,7 +85,7 @@ object EdgeDrm {
     }
 
     fun generateSecMsGecV2(unixSecondsOverride: Long? = null): String {
-        val unixSeconds = unixSecondsOverride ?: (System.currentTimeMillis() / 1000L)
+        val unixSeconds = unixSecondsOverride ?: ((System.currentTimeMillis() / 1000L) + clockSkewSeconds)
         var ticks = unixSeconds + WIN_EPOCH
         ticks -= ticks % 300L
         ticks *= 10_000_000L

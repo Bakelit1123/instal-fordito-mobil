@@ -23,6 +23,8 @@ import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AppCompatActivity() {
 
@@ -30,6 +32,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var edgeTts: EdgeTtsPlayer
     private lateinit var nativeOcr: NativeOcrEngine
     private lateinit var nativeMic: NativeMicEngine
+    private val dialogueExec = Executors.newCachedThreadPool()
+    private val activeDialogueReq = AtomicInteger(0)
 
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var pendingMicLang: String? = null
@@ -37,19 +41,12 @@ class MainActivity : AppCompatActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
-        // Handle WebView camera/mic grant
         val req = pendingWebPermissionRequest
         pendingWebPermissionRequest = null
         if (req != null) {
-            val allGranted = results.values.all { it }
-            if (allGranted) {
-                req.grant(req.resources)
-            } else {
-                req.deny()
-            }
+            if (results.values.all { it }) req.grant(req.resources) else req.deny()
         }
 
-        // Handle native mic pending start
         val lang = pendingMicLang
         pendingMicLang = null
         if (lang != null && results[Manifest.permission.RECORD_AUDIO] == true) {
@@ -61,13 +58,16 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        NativeTranslator.preWarm()
         edgeTts = EdgeTtsPlayer(this)
+        edgeTts.onStatus = { engine, detail ->
+            runJs("window.__onNativeTtsStatus && window.__onNativeTtsStatus(${JSONObject.quote(engine)}, ${JSONObject.quote(detail)});")
+        }
         edgeTts.preWarm()
+
         nativeOcr = NativeOcrEngine()
         nativeMic = NativeMicEngine(this) { type, text ->
-            val escapedType = JSONObject.quote(type)
-            val escapedText = JSONObject.quote(text)
-            runJs("window.__onNativeMic && window.__onNativeMic($escapedType, $escapedText);")
+            runJs("window.__onNativeMic && window.__onNativeMic(${JSONObject.quote(type)}, ${JSONObject.quote(text)});")
         }
 
         val assetLoader = WebViewAssetLoader.Builder()
@@ -86,7 +86,7 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             allowFileAccess = false
             allowContentAccess = true
-            userAgentString = "$userAgentString InstalForditoMobilAPK/2.0.0"
+            userAgentString = "$userAgentString InstalForditoMobilAPK/2.1.0"
         }
 
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
@@ -95,15 +95,11 @@ class MainActivity : AppCompatActivity() {
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest
-            ): WebResourceResponse? {
-                return assetLoader.shouldInterceptRequest(request.url)
-            }
+            ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
-                if (url.startsWith("https://appassets.androidplatform.net/")) {
-                    return false
-                }
+                if (url.startsWith("https://appassets.androidplatform.net/")) return false
                 return try {
                     startActivity(Intent(Intent.ACTION_VIEW, request.url))
                     true
@@ -120,14 +116,10 @@ class MainActivity : AppCompatActivity() {
                     for (res in request.resources) {
                         if (res == PermissionRequest.RESOURCE_VIDEO_CAPTURE &&
                             ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            needed.add(Manifest.permission.CAMERA)
-                        }
+                        ) needed.add(Manifest.permission.CAMERA)
                         if (res == PermissionRequest.RESOURCE_AUDIO_CAPTURE &&
                             ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            needed.add(Manifest.permission.RECORD_AUDIO)
-                        }
+                        ) needed.add(Manifest.permission.RECORD_AUDIO)
                     }
                     if (needed.isEmpty()) {
                         request.grant(request.resources)
@@ -161,12 +153,7 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Throwable) {
             null
         }
-        val seed = if (!rawAndroidId.isNullOrBlank()) {
-            "IFC_ANDROID|$rawAndroidId"
-        } else {
-            "IFC_FALLBACK|${UUID.randomUUID()}"
-        }
-
+        val seed = if (!rawAndroidId.isNullOrBlank()) "IFC_ANDROID|$rawAndroidId" else "IFC_FALLBACK|${UUID.randomUUID()}"
         val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
         val hex = digest.joinToString("") { "%02X".format(it) }.take(12)
         val formatted = "${hex.substring(0, 4)}-${hex.substring(4, 8)}-${hex.substring(8, 12)}"
@@ -174,34 +161,80 @@ class MainActivity : AppCompatActivity() {
         return formatted
     }
 
+    private fun resolveVoiceName(voiceSel: String, gender: String, genderShift: Boolean): String {
+        if (voiceSel == "hu-HU-NoemiNeural" || voiceSel == "hu-HU-TamasNeural") return voiceSel
+        if (genderShift) {
+            if (gender == "female") return "hu-HU-NoemiNeural"
+            if (gender == "male") return "hu-HU-TamasNeural"
+        }
+        return "hu-HU-TamasNeural"
+    }
+
     inner class AndroidBridge {
 
-        @JavascriptInterface
-        fun isNativeApp(): Boolean = true
-
-        @JavascriptInterface
-        fun getAppVersion(): String = "Android APK v2.0.0"
-
-        @JavascriptInterface
-        fun getDeviceId(): String = computeDeviceId()
+        @JavascriptInterface fun isNativeApp(): Boolean = true
+        @JavascriptInterface fun getAppVersion(): String = "Android APK v2.1.0"
+        @JavascriptInterface fun getDeviceId(): String = computeDeviceId()
 
         @JavascriptInterface
         fun speakEdge(text: String, voiceName: String, ratePercent: Int, pitchHz: Int, volume: Float) {
-            edgeTts.speak(text, voiceName, ratePercent, pitchHz, volume) { speaking ->
+            val clean = NativeTranslator.normalizeHungarianSpeech(text)
+            edgeTts.speak(clean, voiceName, ratePercent, pitchHz, volume) { speaking ->
                 runJs("window.__onNativeSpeaking && window.__onNativeSpeaking($speaking);")
             }
         }
 
         @JavascriptInterface
+        fun translateAndSpeak(
+            rawText: String,
+            sourceLang: String,
+            voiceSel: String,
+            ratePercent: Int,
+            volume: Float,
+            genderShift: Boolean,
+            geminiKey: String,
+            allowGemini: Boolean,
+            reqId: Int
+        ) {
+            activeDialogueReq.set(reqId)
+            dialogueExec.execute {
+                val res = NativeTranslator.translate(rawText, sourceLang, geminiKey, allowGemini)
+                if (activeDialogueReq.get() != reqId) return@execute
+                if (res.huText.isBlank()) return@execute
+
+                val voice = resolveVoiceName(voiceSel, res.gender, genderShift)
+                val speechText = NativeTranslator.normalizeHungarianSpeech(res.huText)
+
+                // Immediately trigger Edge Neural speech in parallel with UI update!
+                if (voiceSel == "edge-auto" || voiceSel == "hu-HU-NoemiNeural" || voiceSel == "hu-HU-TamasNeural") {
+                    edgeTts.speak(speechText, voice, ratePercent, 0, volume) { speaking ->
+                        runJs("window.__onNativeSpeaking && window.__onNativeSpeaking($speaking);")
+                    }
+                }
+
+                val payload = JSONObject().apply {
+                    put("speaker", res.speaker ?: "")
+                    put("gender", res.gender)
+                    put("sourceText", res.sourceText)
+                    put("huText", res.huText)
+                    put("engine", res.engine)
+                    put("ms", res.ms)
+                    put("voice", if (voice.contains("Noemi")) "Noémi" else "Tamás")
+                }.toString()
+                runJs("window.__onNativeDialogue && window.__onNativeDialogue($reqId, $payload);")
+            }
+        }
+
+        @JavascriptInterface
         fun stopSpeech() {
+            activeDialogueReq.incrementAndGet()
             edgeTts.stop()
         }
 
         @JavascriptInterface
         fun ocrImage(b64Jpeg: String, reqId: Int) {
             nativeOcr.recognizeBase64(b64Jpeg) { text ->
-                val quoted = JSONObject.quote(text)
-                runJs("window.__onNativeOcr && window.__onNativeOcr($reqId, $quoted);")
+                runJs("window.__onNativeOcr && window.__onNativeOcr($reqId, ${JSONObject.quote(text)});")
             }
         }
 
@@ -212,56 +245,43 @@ class MainActivity : AppCompatActivity() {
                     this@MainActivity,
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
-                if (hasPerm) {
-                    nativeMic.start(langCode)
-                } else {
+                if (hasPerm) nativeMic.start(langCode)
+                else {
                     pendingMicLang = langCode
                     permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                 }
             }
         }
 
-        @JavascriptInterface
-        fun stopMic() {
-            nativeMic.stop()
-        }
-
-        @JavascriptInterface
-        fun setMicEchoPaused(paused: Boolean) {
-            nativeMic.setEchoPaused(paused)
-        }
+        @JavascriptInterface fun stopMic() = nativeMic.stop()
+        @JavascriptInterface fun setMicEchoPaused(paused: Boolean) = nativeMic.setEchoPaused(paused)
+        @JavascriptInterface fun setHeadphoneMode(enabled: Boolean) { nativeMic.forceHeadphoneMode = enabled }
+        @JavascriptInterface fun isHeadphonesConnected(): Boolean = nativeMic.isHeadphonesConnected()
 
         @JavascriptInterface
         fun setKeepScreenOn(on: Boolean) {
             runOnUiThread {
-                if (on) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                }
+                if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
 
         @JavascriptInterface
         fun openExternalUrl(url: String) {
             runOnUiThread {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                } catch (_: Throwable) {}
+                try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Throwable) {}
             }
         }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            super.onBackPressed()
-        }
+        if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
+        else super.onBackPressed()
     }
 
     override fun onDestroy() {
+        dialogueExec.shutdownNow()
         edgeTts.release()
         nativeMic.release()
         nativeOcr.release()

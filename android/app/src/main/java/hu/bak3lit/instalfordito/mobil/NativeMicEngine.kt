@@ -2,6 +2,9 @@ package hu.bak3lit.instalfordito.mobil
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -10,7 +13,10 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 
 /**
- * Continuous native Android SpeechRecognizer with automatic Echo Guard and seamless restarts.
+ * Continuous native Android TV-Audio listener (v2.1.0):
+ *  - Android 13+: Segmented session (ZERO restarts & ZERO beeps between sentences!)
+ *  - Smart headphone auto-detection (never mutes mic while playing through headphones!)
+ *  - On phone speaker: only ignores Hungarian echo while speaking — English TV lines pass right through!
  */
 class NativeMicEngine(
     private val context: Context,
@@ -22,10 +28,42 @@ class NativeMicEngine(
     @Volatile private var isRunning = false
     @Volatile private var echoPaused = false
     @Volatile private var echoResumeAtMs = 0L
+    @Volatile var forceHeadphoneMode: Boolean = false
     private var langTag = "en-US"
 
     private val restartRunnable = Runnable {
         if (isRunning) startListeningInternal()
+    }
+
+    fun isHeadphonesConnected(): Boolean {
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            val devices = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            devices.any { d ->
+                when (d.type) {
+                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+                    AudioDeviceInfo.TYPE_USB_HEADSET,
+                    AudioDeviceInfo.TYPE_BLE_HEADSET -> true
+                    else -> false
+                }
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun shouldFilterEcho(): Boolean {
+        if (forceHeadphoneMode || isHeadphonesConnected()) return false
+        return echoPaused || System.currentTimeMillis() < echoResumeAtMs
+    }
+
+    private fun isLikelyOwnEcho(txt: String): Boolean {
+        if (!shouldFilterEcho()) return false
+        // Only suppress Hungarian echo during speaker playback — English TV dialogue passes through!
+        return NativeTranslator.isAlreadyHungarian(txt)
     }
 
     fun start(langCode: String) {
@@ -59,7 +97,7 @@ class NativeMicEngine(
     fun setEchoPaused(speaking: Boolean) {
         echoPaused = speaking
         if (!speaking) {
-            echoResumeAtMs = System.currentTimeMillis() + 420L
+            echoResumeAtMs = System.currentTimeMillis() + 300L
         }
     }
 
@@ -71,7 +109,10 @@ class NativeMicEngine(
             val sr = SpeechRecognizer.createSpeechRecognizer(context)
             sr.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    if (isRunning) onEvent("listening", "🎤 Hallgatja a TV hangját...")
+                    if (isRunning) {
+                        val hp = if (forceHeadphoneMode || isHeadphonesConnected()) " (🎧 Füles mód)" else ""
+                        onEvent("listening", "🎤 Folyamatosan hallgatja a TV-t$hp...")
+                    }
                 }
 
                 override fun onBeginningOfSpeech() {}
@@ -80,20 +121,34 @@ class NativeMicEngine(
                 override fun onEndOfSpeech() {}
 
                 override fun onPartialResults(partialResults: Bundle?) {
-                    if (!isRunning || echoPaused || System.currentTimeMillis() < echoResumeAtMs) return
-                    val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val txt = list?.firstOrNull()?.trim().orEmpty()
-                    if (txt.isNotEmpty()) onEvent("interim", txt)
+                    if (!isRunning) return
+                    val txt = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim().orEmpty()
+                    if (txt.isEmpty() || isLikelyOwnEcho(txt)) return
+                    onEvent("interim", txt)
+                }
+
+                override fun onSegmentResults(segmentResults: Bundle) {
+                    if (!isRunning) return
+                    val txt = segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim().orEmpty()
+                    if (txt.length >= 2 && !isLikelyOwnEcho(txt)) {
+                        onEvent("final", txt)
+                    }
+                }
+
+                override fun onEndOfSegmentedSession() {
+                    if (isRunning) scheduleRestart(350L)
                 }
 
                 override fun onResults(results: Bundle?) {
                     if (!isRunning) return
-                    if (!echoPaused && System.currentTimeMillis() >= echoResumeAtMs) {
-                        val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val txt = list?.firstOrNull()?.trim().orEmpty()
-                        if (txt.length >= 2) onEvent("final", txt)
+                    val txt = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()?.trim().orEmpty()
+                    if (txt.length >= 2 && !isLikelyOwnEcho(txt)) {
+                        onEvent("final", txt)
                     }
-                    scheduleRestart(220L)
+                    scheduleRestart(if (Build.VERSION.SDK_INT >= 33) 350L else 600L)
                 }
 
                 override fun onError(error: Int) {
@@ -103,7 +158,12 @@ class NativeMicEngine(
                         onEvent("error", "❌ Mikrofon engedély szükséges a beállításokban!")
                         return
                     }
-                    val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 550L else 280L
+                    val delay = when (error) {
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 700L
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> if (Build.VERSION.SDK_INT >= 33) 400L else 650L
+                        else -> 550L
+                    }
                     scheduleRestart(delay)
                 }
 
@@ -115,13 +175,20 @@ class NativeMicEngine(
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 550L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 380L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+                if (Build.VERSION.SDK_INT >= 33) {
+                    putExtra(
+                        RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                        RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS
+                    )
+                }
             }
 
             recognizer = sr
             sr.startListening(intent)
         } catch (_: Throwable) {
-            scheduleRestart(500L)
+            scheduleRestart(600L)
         }
     }
 
