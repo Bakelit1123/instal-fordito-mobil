@@ -23,7 +23,7 @@
       <div class="act-hero">
         <img src="./assets/icon-192.png" alt="Instal Fordito" />
         <h1>Instal Fordito Comentáral</h1>
-        <p>📱 Mobil &amp; Konzol Kiadás (PS5 • Xbox • Switch) • v2.2.0</p>
+        <p>📱 Mobil &amp; Konzol Kiadás (PS5 • Xbox • Switch) • v2.3.0</p>
       </div>
 
       <div id="apk-download-act" class="install-banner" style="margin: 0 0 12px 0; background: linear-gradient(135deg, rgba(34,229,139,0.18), rgba(0,215,245,0.16)); border-color: rgba(34,229,139,0.55);">
@@ -100,7 +100,7 @@
           <div style="min-width:0;">
             <div class="brand-title">Instal Fordito Mobil</div>
             <div class="brand-sub">
-              <span>PS5 / Xbox • v2.2.0</span>
+              <span>PS5 / Xbox • v2.3.0</span>
               <span id="hdr-tier-pill" class="pill vip">👑 VIP</span>
             </div>
           </div>
@@ -137,16 +137,58 @@
 
     <!-- ===== TAB 1: SZINKRON ===== -->
     <main id="tab-dub" class="tab-content">
-      <div class="mode-tabs">
+      <div id="mode-tabs" class="mode-tabs">
+        <button id="mode-screen-btn" class="mode-tab hidden">
+          <span class="m-title">📺 Képernyő</span>
+          <span class="m-sub">Kamera NÉLKÜL!</span>
+        </button>
         <button id="mode-camera-btn" class="mode-tab active">
-          <span class="m-title">📷 TV Felirat (Kamera)</span>
-          <span class="m-sub">Legpontosabb • Zöld keret</span>
+          <span class="m-title">📷 TV Felirat</span>
+          <span class="m-sub">Kamera • Zöld</span>
         </button>
         <button id="mode-mic-btn" class="mode-tab">
           <span id="mic-lock-badge" class="lock-badge hidden">PRO</span>
-          <span class="m-title">🎤 TV Hang (Mikrofon)</span>
-          <span class="m-sub">Kéznélküli • Beszédhallgató</span>
+          <span class="m-title">🎤 TV Hang</span>
+          <span class="m-sub">Mikrofon • Füles</span>
         </button>
+      </div>
+
+      <!-- SCREEN CAPTURE PANEL (ZERO CAMERA - ANDROID APK ONLY!) -->
+      <div id="panel-screen" class="hidden">
+        <div class="card" style="border-color: rgba(34,229,139,0.45); background: linear-gradient(145deg, #132127, #141129);">
+          <div class="card-title" style="color:var(--green);">
+            <span>📺 Képernyő-olvasó (Kamera NÉLKÜL!)</span>
+            <span class="pill live">Legjobb</span>
+          </div>
+          <div id="screen-status-pill" style="font-size:12.5px; color:#d7f9e7; margin-bottom:10px; line-height:1.45;">
+            <b>Nem kell odatenni a telefont a TV elé!</b> Tűéles digitális felirat-olvasás közvetlenül a telefon képernyőjéről:
+          </div>
+          <div class="step-item" style="margin-bottom:7px; font-size:12.5px;">
+            <div class="step-num" style="width:20px; height:20px; font-size:11px; background:var(--green); color:#042014;">1</div>
+            <div>Nyomd meg alul az <b>▶ INDÍTÁS</b> gombot, és hagyd jóvá a képernyő-megosztást!</div>
+          </div>
+          <div class="step-item" style="margin-bottom:7px; font-size:12.5px;">
+            <div class="step-num" style="width:20px; height:20px; font-size:11px; background:var(--green); color:#042014;">2</div>
+            <div>Válts át <b>PS Remote Play / Chiaki / Xbox App</b>-ra (vagy akár egy angol feliratos <b>YouTube GTA 6 videóra</b> teszteléshez!).</div>
+          </div>
+          <div class="step-item" style="margin-bottom:10px; font-size:12.5px;">
+            <div class="step-num" style="width:20px; height:20px; font-size:11px; background:var(--green); color:#042014;">3</div>
+            <div>Tedd le a telefont bárhová — a háttérben <b>emberi Noémi &amp; Tamás hangon</b> mondja a szinkront!</div>
+          </div>
+
+          <div class="field" style="margin-bottom:8px;">
+            <label for="sel-screen-zone">Felirat sáv helye a képernyőn</label>
+            <select id="sel-screen-zone" class="input">
+              <option value="70-97">⬇ Alsó sáv (Ajánlott: 70%–97%)</option>
+              <option value="58-94">↕ Közép-alsó (58%–94%)</option>
+              <option value="50-98">📺 Teljes alsó fél (50%–98%)</option>
+            </select>
+          </div>
+
+          <div id="screen-raw-pill" style="font-size:11.5px; color:#8affba; background:rgba(10,28,18,0.82); border:1px solid rgba(34,255,122,0.35); border-radius:9px; padding:6px 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            👁 Képernyőn látja: —
+          </div>
+        </div>
       </div>
 
       <!-- CAMERA PANEL -->
@@ -395,7 +437,7 @@
       <div id="apk-updater-card" class="card hidden" style="border-color: rgba(0,215,245,0.45);">
         <div class="card-title" style="color:var(--cyan);">
           <span>🔄 Online Frissítés (Android App)</span>
-          <span id="apk-cur-ver" class="pill live">v2.2.0</span>
+          <span id="apk-cur-ver" class="pill live">v2.3.0</span>
         </div>
         <div id="apk-upd-status" style="font-size:13px; color:#dcd8f5; margin-bottom:10px;">
           A frissítés közvetlenül az appon belül történik — a licenckulcsod és beállításaid megmaradnak!
@@ -450,7 +492,7 @@
       </div>
 
       <div class="footer-brand">
-        Instal Fordito Comentáral • Mobil v2.2.0<br />
+        Instal Fordito Comentáral • Mobil v2.3.0<br />
         Készítette: <strong>Bak3lit</strong> • 💬 Discord: Hamarosan
       </div>
     </main>

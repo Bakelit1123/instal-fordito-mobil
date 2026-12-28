@@ -475,6 +475,19 @@ input[type="range"] {
   gap: 8px;
   margin-bottom: 12px;
 }
+.mode-tabs.three-cols {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.mode-tabs.three-cols .mode-tab {
+  padding: 10px 6px;
+}
+.mode-tabs.three-cols .m-title {
+  font-size: 12.5px;
+}
+.mode-tabs.three-cols .m-sub {
+  font-size: 10px;
+}
 .mode-tab {
   position: relative;
   display: flex;

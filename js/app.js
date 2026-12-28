@@ -41,11 +41,19 @@ const IS_NATIVE_APK = Boolean(
   window.AndroidBridge.isNativeApp()
 );
 
+const IS_SCREEN_SUPPORTED = Boolean(
+  IS_NATIVE_APK &&
+  typeof window.AndroidBridge?.isScreenCaptureSupported === 'function' &&
+  window.AndroidBridge.isScreenCaptureSupported()
+);
+
 const APK_RELEASE_API = 'https://api.github.com/repos/Bakelit1123/instal-fordito-mobil/releases/latest';
-const APK_CURRENT_TAG = 'v2.2.0';
+const APK_CURRENT_TAG = 'v2.3.0';
 
 const DEFAULT_SETTINGS = {
-  mode: 'camera', // 'camera' | 'mic'
+  settingsRev: 2,
+  mode: IS_SCREEN_SUPPORTED ? 'screen' : 'camera', // 'screen' | 'camera' | 'mic'
+  screenZone: '70-97',
   voiceURI: hasNativeEdgeTts() ? 'edge-auto' : 'online-mp3',
   sourceLang: 'en',
   activeGame: 'PS5/Xbox • GTA 6',
@@ -97,6 +105,13 @@ function loadSettings() {
         }
       } else if (!parsed.voiceURI || parsed.voiceURI === 'auto') {
         parsed.voiceURI = 'online-mp3';
+      }
+      if (!parsed.settingsRev || parsed.settingsRev < 2) {
+        parsed.settingsRev = 2;
+        if (IS_SCREEN_SUPPORTED) parsed.mode = 'screen';
+      }
+      if (!IS_SCREEN_SUPPORTED && parsed.mode === 'screen') {
+        parsed.mode = 'camera';
       }
       return parsed;
     }
@@ -522,6 +537,9 @@ function applyTierPermissions() {
 
 // ===== MODE SWITCHING =====
 function setMode(mode) {
+  if (mode === 'screen' && !IS_SCREEN_SUPPORTED) {
+    mode = 'camera';
+  }
   if (mode === 'mic' && state.license && !state.license.isPro) {
     toast('💎 A Mikrofon (TV hang) mód PRO / VIP / 15p Próba csomagban érhető el!', 'err');
     switchTab('tab-pricing');
@@ -533,8 +551,10 @@ function setMode(mode) {
   state.settings.mode = mode;
   saveSettings();
 
+  $('mode-screen-btn').classList.toggle('active', mode === 'screen');
   $('mode-camera-btn').classList.toggle('active', mode === 'camera');
   $('mode-mic-btn').classList.toggle('active', mode === 'mic');
+  $('panel-screen').classList.toggle('hidden', mode !== 'screen');
   $('panel-camera').classList.toggle('hidden', mode !== 'camera');
   $('panel-mic').classList.toggle('hidden', mode !== 'mic');
 }
@@ -642,6 +662,31 @@ async function startDubbing() {
   btn.disabled = true;
 
   try {
+    if (state.settings.mode === 'screen' && IS_SCREEN_SUPPORTED) {
+      const [topStr, botStr] = String(state.settings.screenZone || '70-97').split('-');
+      const topPct = parseInt(topStr, 10) || 70;
+      const botPct = parseInt(botStr, 10) || 97;
+      const ratePct = Math.max(-20, Math.min(55, Math.round(((Number(state.settings.rate) || 1.15) - 1.0) * 100)));
+      const vol = Math.max(0.1, Math.min(1.0, Number(state.settings.volume) || 1.0));
+      const genderShift = Boolean(state.license?.isPro && state.settings.genderPitchShift);
+      const allowGem = Boolean(state.license?.isVip && state.settings.geminiApiKey);
+      const trialRem = state.license.isActiveTimerMode ? Math.max(1, state.license.activeRemainingSeconds) : -1;
+      $('live-status-label').textContent = '⏳ Hagyd jóvá a képernyő-megosztást...';
+      window.AndroidBridge.startScreenCapture(
+        state.settings.sourceLang,
+        state.settings.voiceURI || 'edge-auto',
+        ratePct,
+        vol,
+        genderShift,
+        state.settings.geminiApiKey || '',
+        allowGem,
+        topPct,
+        botPct,
+        trialRem
+      );
+      return;
+    }
+
     if (state.settings.mode === 'camera') {
       await camOcr.startOcrLoop();
       $('btn-cam-preview').textContent = '📷 Kamera ki';
@@ -675,6 +720,9 @@ function stopDubbing() {
 
   if (camOcr) camOcr.stopOcrLoop();
   if (micStt) micStt.stop();
+  if (IS_SCREEN_SUPPORTED && typeof window.AndroidBridge?.stopScreenCapture === 'function') {
+    try { window.AndroidBridge.stopScreenCapture(); } catch {}
+  }
   tts.stop();
   releaseWakeLock();
 
@@ -976,6 +1024,61 @@ async function initApp() {
         else if (clamped >= 100) toast('✓ Frissítés letöltve — koppints a Telepítés / Frissítés gombra!', 'ok');
       }
     };
+
+    window.__onScreenCaptureState = (running, msg) => {
+      const btn = $('btn-start-stop');
+      state.isRunning = Boolean(running);
+      if (running) {
+        btn.className = 'btn btn-stop btn-full';
+        btn.textContent = '⏹ LEÁLLÍTÁS (SZÜNET)';
+        btn.disabled = false;
+        $('screen-status-pill').innerHTML = `<b>${escapeHtml(msg || '🟢 Háttérben fut!')}</b>`;
+        $('live-status-label').textContent = msg || '🟢 Képernyő-olvasó aktív...';
+        updateTimerTextOnly();
+        pingTelemetry('RUNNING');
+      } else {
+        btn.className = 'btn btn-start btn-full';
+        btn.textContent = '▶ INDÍTÁS (ÉLŐ SZINKRON)';
+        btn.disabled = false;
+        if (msg) {
+          $('screen-status-pill').textContent = msg;
+          $('live-status-label').textContent = msg;
+        }
+        if (state.license?.isActiveTimerMode && state.license.deferredStorageKey) {
+          saveActiveRemainingSeconds(state.license.deferredStorageKey, state.license.activeRemainingSeconds);
+        }
+        updateTimerTextOnly();
+        if (state.license?.isValid && !state.isLockedOut) pingTelemetry('IDLE');
+      }
+    };
+
+    window.__onScreenCaptureRawOcr = (txt) => {
+      const pill = $('screen-raw-pill');
+      if (pill) pill.textContent = txt ? `👁 Képernyőn látja: ${txt}` : '👁 Képernyőn látja: —';
+    };
+
+    window.__onScreenCaptureDialogue = (res) => {
+      if (!res) return;
+      const genderTag = res.gender === 'female' ? '👩 Noémi' : (res.gender === 'male' ? '👨 Tamás' : `🎙️ ${res.voice || 'Szinkron'}`);
+      $('live-status-label').textContent = `${genderTag} • ${res.engine}`;
+      $('live-latency-label').textContent = `${res.ms} ms`;
+      $('live-hu-text').textContent = res.huText;
+      $('live-src-text').textContent = res.sourceText;
+      appendLog(res);
+    };
+
+    window.__onScreenCaptureTrialTick = (rem) => {
+      if (!state.license?.isActiveTimerMode) return;
+      state.license.activeRemainingSeconds = Math.max(0, Number(rem) || 0);
+      if (state.license.activeRemainingSeconds % 5 === 0) {
+        saveActiveRemainingSeconds(state.license.deferredStorageKey, state.license.activeRemainingSeconds);
+      }
+      updateTimerTextOnly();
+      if (state.license.activeRemainingSeconds <= 0) {
+        saveActiveRemainingSeconds(state.license.deferredStorageKey, 0);
+        onLicenseExpiredNow();
+      }
+    };
   }
 
   micStt = new MicSttController({
@@ -1090,7 +1193,20 @@ async function initApp() {
     btn.onclick = () => switchTab(btn.dataset.tab);
   });
 
+  // Show Screen Capture mode tab only inside native Android APK
+  if (IS_SCREEN_SUPPORTED) {
+    $('mode-screen-btn').classList.remove('hidden');
+    $('mode-tabs').classList.add('three-cols');
+  }
+  $('sel-screen-zone').value = state.settings.screenZone || '70-97';
+  $('sel-screen-zone').onchange = (e) => {
+    state.settings.screenZone = e.target.value;
+    saveSettings();
+    toast('✓ Képernyő felirat-zóna mentve!', 'ok');
+  };
+
   // Mode buttons
+  $('mode-screen-btn').onclick = () => setMode('screen');
   $('mode-camera-btn').onclick = () => setMode('camera');
   $('mode-mic-btn').onclick = () => setMode('mic');
 

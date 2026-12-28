@@ -7,7 +7,7 @@ import { getDeviceId } from './license.js';
 
 export const APP_VERSION = (typeof window !== 'undefined' && window.AndroidBridge?.getAppVersion)
   ? window.AndroidBridge.getAppVersion()
-  : 'Mobil v2.2.0';
+  : 'Mobil v2.3.0';
 const CLIENT_TAG = 'IFC-LIVE-V1';
 
 const TELEMETRY_CFG_URL =

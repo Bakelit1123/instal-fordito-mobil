@@ -2,9 +2,13 @@ package hu.bak3lit.instalfordito.mobil
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
@@ -38,6 +42,25 @@ class MainActivity : AppCompatActivity() {
 
     private var pendingWebPermissionRequest: PermissionRequest? = null
     private var pendingMicLang: String? = null
+    private var pendingScreenExtras: Bundle? = null
+
+    private val screenCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val extras = pendingScreenExtras
+        pendingScreenExtras = null
+        if (result.resultCode == Activity.RESULT_OK && result.data != null && extras != null) {
+            val svcIntent = Intent(this, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_START
+                putExtras(extras)
+                putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ScreenCaptureService.EXTRA_RESULT_DATA, result.data)
+            }
+            ContextCompat.startForegroundService(this, svcIntent)
+        } else {
+            runJs("window.__onScreenCaptureState && window.__onScreenCaptureState(false, ${JSONObject.quote("Képernyő-megosztás megszakítva.")});")
+        }
+    }
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -72,6 +95,28 @@ class MainActivity : AppCompatActivity() {
         }
         apkUpdater = ApkUpdater(this)
 
+        ScreenCaptureService.onStateCallback = { running, msg ->
+            runJs("window.__onScreenCaptureState && window.__onScreenCaptureState($running, ${JSONObject.quote(msg)});")
+        }
+        ScreenCaptureService.onRawOcrCallback = { text ->
+            runJs("window.__onScreenCaptureRawOcr && window.__onScreenCaptureRawOcr(${JSONObject.quote(text)});")
+        }
+        ScreenCaptureService.onDialogueCallback = { speaker, gender, src, hu, engine, ms, voice ->
+            val obj = JSONObject().apply {
+                put("speaker", speaker)
+                put("gender", gender)
+                put("sourceText", src)
+                put("huText", hu)
+                put("engine", engine)
+                put("ms", ms)
+                put("voice", voice)
+            }.toString()
+            runJs("window.__onScreenCaptureDialogue && window.__onScreenCaptureDialogue($obj);")
+        }
+        ScreenCaptureService.onTrialTickCallback = { rem ->
+            runJs("window.__onScreenCaptureTrialTick && window.__onScreenCaptureTrialTick($rem);")
+        }
+
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
@@ -88,7 +133,7 @@ class MainActivity : AppCompatActivity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             allowFileAccess = false
             allowContentAccess = true
-            userAgentString = "$userAgentString InstalForditoMobilAPK/2.2.0"
+            userAgentString = "$userAgentString InstalForditoMobilAPK/2.3.0"
         }
 
         webView.addJavascriptInterface(AndroidBridge(), "AndroidBridge")
@@ -175,8 +220,55 @@ class MainActivity : AppCompatActivity() {
     inner class AndroidBridge {
 
         @JavascriptInterface fun isNativeApp(): Boolean = true
-        @JavascriptInterface fun getAppVersion(): String = "Android APK v2.2.0"
+        @JavascriptInterface fun getAppVersion(): String = "Android APK v2.3.0"
         @JavascriptInterface fun getDeviceId(): String = computeDeviceId()
+
+        @JavascriptInterface fun isScreenCaptureSupported(): Boolean = true
+        @JavascriptInterface fun isScreenCaptureRunning(): Boolean = ScreenCaptureService.isRunning
+
+        @JavascriptInterface
+        fun startScreenCapture(
+            sourceLang: String,
+            voiceSel: String,
+            ratePercent: Int,
+            volume: Float,
+            genderShift: Boolean,
+            geminiKey: String,
+            allowGemini: Boolean,
+            zoneTopPct: Int,
+            zoneBottomPct: Int,
+            trialRemSecs: Int
+        ) {
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                }
+                pendingScreenExtras = Bundle().apply {
+                    putString(ScreenCaptureService.EXTRA_SOURCE_LANG, sourceLang)
+                    putString(ScreenCaptureService.EXTRA_VOICE_SEL, voiceSel)
+                    putInt(ScreenCaptureService.EXTRA_RATE_PCT, ratePercent)
+                    putFloat(ScreenCaptureService.EXTRA_VOLUME, volume)
+                    putBoolean(ScreenCaptureService.EXTRA_GENDER_SHIFT, genderShift)
+                    putString(ScreenCaptureService.EXTRA_GEMINI_KEY, geminiKey)
+                    putBoolean(ScreenCaptureService.EXTRA_ALLOW_GEMINI, allowGemini)
+                    putInt(ScreenCaptureService.EXTRA_ZONE_TOP_PCT, zoneTopPct)
+                    putInt(ScreenCaptureService.EXTRA_ZONE_BOTTOM_PCT, zoneBottomPct)
+                    putInt(ScreenCaptureService.EXTRA_TRIAL_REM_SECS, trialRemSecs)
+                }
+                val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+            }
+        }
+
+        @JavascriptInterface
+        fun stopScreenCapture() {
+            val stopIntent = Intent(this@MainActivity, ScreenCaptureService::class.java).apply {
+                action = ScreenCaptureService.ACTION_STOP
+            }
+            try { startService(stopIntent) } catch (_: Throwable) {}
+        }
 
         @JavascriptInterface
         fun downloadAndInstallApk(apkUrl: String) {
@@ -297,6 +389,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        ScreenCaptureService.onStateCallback = null
+        ScreenCaptureService.onRawOcrCallback = null
+        ScreenCaptureService.onDialogueCallback = null
+        ScreenCaptureService.onTrialTickCallback = null
         dialogueExec.shutdownNow()
         if (::apkUpdater.isInitialized) apkUpdater.release()
         edgeTts.release()
