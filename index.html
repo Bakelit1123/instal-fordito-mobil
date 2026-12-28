@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0918" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Instal Fordító" />
+  <title>Instal Fordito Comentáral – Mobil (PS5 / Xbox)</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./assets/icon-192.png" />
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./css/app.css" />
+</head>
+<body>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- ================= ACTIVATION SCREEN ================= -->
+  <section id="activation-screen">
+    <div class="act-wrap">
+      <div class="act-hero">
+        <img src="./assets/icon-192.png" alt="Instal Fordito" />
+        <h1>Instal Fordito Comentáral</h1>
+        <p>📱 Mobil &amp; Konzol Kiadás (PS5 • Xbox • Switch) • v1.0.0</p>
+      </div>
+
+      <div id="act-install-banner" class="install-banner hidden" style="margin: 0 0 12px 0;">
+        <div class="install-banner-text">
+          <strong>📲 Tedd ki a telefonodra (0 Ft)!</strong>
+          Teljes képernyős appként fut Androidon és iPhone-on.
+        </div>
+        <button id="btn-install-act" class="btn btn-cyan btn-sm">Telepítés</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">1. Lépés • Telefon-ID másolása</div>
+        <p style="margin: 0 0 9px; font-size: 13px; color: var(--text-dim);">
+          Másold ki a Telefon-ID-det, és küldd el <strong>Bak3lit</strong>nek a 15 perces ingyenes próbakulcsért vagy a választott csomagodért!
+        </p>
+        <div class="hwid-box">
+          <span id="act-hwid" class="hwid-code">----</span>
+          <button id="btn-copy-hwid-act" class="btn btn-cyan btn-sm">📋 Másolás</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">2. Lépés • Licenckulcs aktiválása</div>
+        <div class="eula-box">
+          <strong>⚠️ Beta / Fejlesztési nyilatkozat (HU / EN):</strong><br />
+          A program aktív fejlesztés alatt áll és folyamatosan fejlődik. A használat és vásárlás saját felelősségre történik; digitális licenckulcs lévén a befizetett összeg nem visszatérítendő. Ezért próbáld ki előbb a 15 perces ingyenes próbával!<br />
+          <em>This software is under active development (Beta). Use &amp; purchase at your own risk; digital keys are non-refundable.</em>
+          <label class="eula-check">
+            <input type="checkbox" id="act-eula-check" />
+            <span>Elfogadom a licencszerződést és tudomásul veszem, hogy a program fejlesztés alatt áll.</span>
+          </label>
+        </div>
+
+        <div class="field">
+          <label for="act-key-input">
+            <span>Aktiváló kulcs (GTA6-...)</span>
+            <button type="button" id="btn-paste-key-act" class="btn btn-ghost btn-sm" style="padding:4px 9px; font-size:11.5px;">📋 Beillesztés</button>
+          </label>
+          <textarea id="act-key-input" class="input" rows="3" placeholder="Illeszd be ide a kapott GTA6-... kulcsot!" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+        </div>
+
+        <button id="btn-activate" class="btn btn-primary btn-full">🔓 Aktiválás és Belépés</button>
+        <div id="act-error" class="error-msg hidden"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>💎 Csomagárak &amp; Akciók</span>
+          <button id="btn-toggle-act-prices" class="btn btn-ghost btn-sm">Megnyitás</button>
+        </div>
+        <div id="act-pricing-preview" class="hidden"></div>
+      </div>
+
+      <div class="footer-brand">
+        Készítette: <strong>Bak3lit</strong> • 💬 Discord: Hamarosan
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= MAIN APPLICATION ================= -->
+  <div id="main-app" class="hidden">
+    <header class="hero-header">
+      <div class="hero-top">
+        <div class="brand-row">
+          <img src="./assets/icon-192.png" alt="Logo" class="brand-icon" />
+          <div style="min-width:0;">
+            <div class="brand-title">Instal Fordito Mobil</div>
+            <div class="brand-sub">
+              <span>PS5 / Xbox • v1.0.0</span>
+              <span id="hdr-tier-pill" class="pill vip">👑 VIP</span>
+            </div>
+          </div>
+        </div>
+        <button id="btn-hdr-install" class="btn btn-cyan btn-sm hidden">📲 App</button>
+      </div>
+
+      <div class="hero-license-bar">
+        <span id="hdr-owner">👤 Felhasználó</span>
+        <span id="hdr-timer" class="timer-txt">⏳ Betöltés...</span>
+      </div>
+    </header>
+
+    <div id="main-install-banner" class="install-banner hidden">
+      <div class="install-banner-text">
+        <strong>📲 Telepítsd a főképernyőre (0 Ft)</strong>
+        Nincs böngészősáv, 1 érintéssel indul játék közben!
+      </div>
+      <button id="btn-install-main" class="btn btn-cyan btn-sm">Telepítés</button>
+    </div>
+
+    <!-- ===== TAB 1: SZINKRON ===== -->
+    <main id="tab-dub" class="tab-content">
+      <div class="mode-tabs">
+        <button id="mode-camera-btn" class="mode-tab active">
+          <span class="m-title">📷 TV Felirat (Kamera)</span>
+          <span class="m-sub">Legpontosabb • Zöld keret</span>
+        </button>
+        <button id="mode-mic-btn" class="mode-tab">
+          <span id="mic-lock-badge" class="lock-badge hidden">PRO</span>
+          <span class="m-title">🎤 TV Hang (Mikrofon)</span>
+          <span class="m-sub">Kéznélküli • Beszédhallgató</span>
+        </button>
+      </div>
+
+      <!-- CAMERA PANEL -->
+      <div id="panel-camera">
+        <div id="camera-stage" class="camera-stage">
+          <video id="camera-video" playsinline muted autoplay></video>
+          <div id="camera-placeholder" class="camera-placeholder">
+            <div style="font-size:32px;">📷</div>
+            <strong>Irányítsd a telefont a TV / monitor feliratára!</strong>
+            <span>Nyomd meg alul az <b>▶ INDÍTÁS</b> vagy a <b>📷 Kamera előnézet</b> gombot, majd húzd ujjal a zöld keretet a feliratra!</span>
+          </div>
+
+          <div id="roi-box" class="hidden">
+            <div class="roi-label">🎯 Felirat zóna (húzd ujjal!)</div>
+            <div class="roi-handle nw" data-handle="nw"></div>
+            <div class="roi-handle ne" data-handle="ne"></div>
+            <div class="roi-handle sw" data-handle="sw"></div>
+            <div class="roi-handle se" data-handle="se"></div>
+          </div>
+        </div>
+
+        <div id="zoom-bar" class="zoom-bar hidden">
+          <span>🔍 Zoom: <b id="zoom-val">1.0×</b></span>
+          <input id="zoom-slider" type="range" min="1" max="4" step="0.1" value="1" />
+        </div>
+
+        <div class="camera-tools">
+          <button id="btn-cam-preview" class="btn btn-ghost btn-sm">📷 Kamera be</button>
+          <button id="btn-roi-bottom" class="btn btn-ghost btn-sm">⬇ TV alja</button>
+          <button id="btn-roi-debug" class="btn btn-ghost btn-sm">👁 Kontraszt</button>
+          <button id="btn-cam-flip" class="btn btn-ghost btn-sm">🔄 Kamera</button>
+        </div>
+
+        <div id="ocr-debug-wrap" class="hidden">
+          <div class="dbg-cap">Ezt látja az AI felirat-olvasó (fekete betű fehér háttéren = tökéletes!):</div>
+          <canvas id="ocr-debug-canvas"></canvas>
+        </div>
+      </div>
+
+      <!-- MIC PANEL -->
+      <div id="panel-mic" class="hidden">
+        <div class="mic-stage">
+          <div id="mic-orb" class="mic-orb">🎤</div>
+          <div id="mic-status-title" style="font-weight:800; font-size:15.5px;">TV Hang Hallgató készenlétben</div>
+          <div style="font-size:12.5px; color:var(--text-dim); margin-top:4px;">
+            Tedd a telefont a TV / hangszóró közelébe. A saját magyar hangját automatikusan kiszűri (Visszhang-védelem)!
+          </div>
+          <div id="mic-interim" class="mic-interim"></div>
+        </div>
+      </div>
+
+      <!-- MAIN START / STOP BUTTON -->
+      <button id="btn-start-stop" class="btn btn-start btn-full">▶ INDÍTÁS (ÉLŐ SZINKRON)</button>
+
+      <!-- LIVE SUBTITLE OUTPUT -->
+      <div class="live-subtitle-card">
+        <div class="sub-meta">
+          <span id="live-status-label">● Készenlét</span>
+          <span id="live-latency-label"></span>
+        </div>
+        <div id="live-hu-text" class="sub-hu">Itt jelenik meg az élő magyar szinkron...</div>
+        <div id="live-src-text" class="sub-src">Eredeti felirat / hallott szöveg</div>
+      </div>
+
+      <!-- RECENT DIALOGUE LOG -->
+      <div class="card">
+        <div class="card-title">
+          <span>📜 Élő szinkron napló</span>
+          <button id="btn-clear-log" class="btn btn-ghost btn-sm">Törlés</button>
+        </div>
+        <div id="log-list" class="log-list">
+          <div style="color:var(--text-dim); font-size:12.5px;">Még nincs lefordított sor. Indítsd el a szinkront!</div>
+        </div>
+      </div>
+    </main>
+
+    <!-- ===== TAB 2: HANGOK & BEÁLLÍTÁSOK ===== -->
+    <main id="tab-settings" class="tab-content hidden">
+      <div class="card">
+        <div class="card-title">🎙️ Magyar Hang &amp; Szinkron</div>
+
+        <div class="field">
+          <label for="sel-voice">Magyar beszélő hang (Telefon hangmotor)</label>
+          <select id="sel-voice" class="input"></select>
+        </div>
+
+        <div class="field">
+          <label for="sel-source-lang">Játék eredeti nyelve</label>
+          <select id="sel-source-lang" class="input">
+            <option value="en">Angol (GTA 6, RDR2, stb.)</option>
+            <option value="de">Német</option>
+            <option value="es">Spanyol</option>
+            <option value="fr">Francia</option>
+            <option value="hu">Magyar (0 ms direkt felolvasás)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="sel-game">Aktív konzol / játék</label>
+          <select id="sel-game" class="input">
+            <option value="PS5/Xbox • GTA 6">PS5 / Xbox • GTA 6</option>
+            <option value="PS5/Xbox • RDR 2">PS5 / Xbox • Red Dead Redemption 2</option>
+            <option value="PS5/Xbox • Cyberpunk 2077">PS5 / Xbox • Cyberpunk 2077</option>
+            <option value="PS5/Xbox • Egyéb játék">PS5 / Xbox • Egyéb játék</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label>Beszéd sebesség <span id="lbl-rate">1.10×</span></label>
+          <input id="rng-rate" type="range" min="0.8" max="1.6" step="0.05" value="1.10" />
+        </div>
+
+        <div class="field">
+          <label>Hangerő <span id="lbl-vol">100%</span></label>
+          <input id="rng-vol" type="range" min="0.2" max="1.0" step="0.05" value="1.0" />
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <div class="switch-label">⚡ Azonnali új mondat (Megszakítás)</div>
+            <div class="switch-sub">Ha új felirat jön, azonnal vált — nem marad le!</div>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" id="chk-interrupt" checked />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+
+        <div class="switch-row">
+          <div>
+            <div class="switch-label">🎭 Női / Férfi hangszín váltás (PRO+)</div>
+            <div class="switch-sub">Lucia (női) és Jason (férfi) automatikus megkülönböztetése</div>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" id="chk-gender-voice" checked />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+
+        <div style="margin-top:12px;">
+          <button id="btn-test-voice" class="btn btn-cyan btn-full">🔊 Teszt hang (Lucia &amp; Jason)</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">📷 TV Kamera OCR Finomhangolás</div>
+        <div class="field">
+          <label>Felirat fényerő küszöb (TV fényerejéhez) <span id="lbl-thresh">165</span></label>
+          <input id="rng-thresh" type="range" min="100" max="235" step="5" value="165" />
+        </div>
+        <div class="field">
+          <label>Olvasási gyorsaság <span id="lbl-interval">350 ms</span></label>
+          <input id="rng-interval" type="range" min="200" max="900" step="50" value="350" />
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>👑 Gemini AI Prémium (VIP / Próba)</span>
+          <span class="pill vip">Opcionális</span>
+        </div>
+        <p style="margin:0 0 10px; font-size:12.5px; color:var(--text-dim);">
+          Ha megadod a saját ingyenes Google Gemini API kulcsodat, még természetesebb <b>filmszinkron fordítást</b> ÉS <b>Gemini Vision TV-olvasást</b> is kapsz (ferde / tükröződő TV-n is 99%-os!).
+        </p>
+        <div class="field">
+          <label for="inp-gemini-key">Saját Google Gemini API kulcs</label>
+          <input id="inp-gemini-key" type="password" class="input" placeholder="AIza..." autocomplete="off" />
+        </div>
+        <div class="switch-row">
+          <div>
+            <div class="switch-label">🤖 Gemini Vision TV-olvasó (Kép → Magyar)</div>
+            <div class="switch-sub">1 lépésben olvassa le és fordítja a TV képernyőt</div>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" id="chk-gemini-vision" />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+      </div>
+    </main>
+
+    <!-- ===== TAB 3: CSOMAGOK & ÁRAK ===== -->
+    <main id="tab-pricing" class="tab-content hidden">
+      <div id="pricing-promo-box" class="promo-banner hidden">
+        <h3 id="promo-title">🔥 Akció</h3>
+        <div id="promo-countdown" class="promo-timer"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🎁 15 Perces Teljes Próba — INGYENES!</div>
+        <p style="margin:0 0 10px; font-size:13px; color:#dcd8f5;">
+          A próbaidő <b>CSAK aktív szinkron futás közben fogy</b> — ha leállítod vagy bezárod az appot, az óra megáll!
+        </p>
+        <button id="btn-copy-hwid-price" class="btn btn-gold btn-full">📋 Telefon-ID másolása (Küldd el Bak3litnek!)</button>
+      </div>
+
+      <div id="dur-chips" class="dur-chips"></div>
+      <div id="pricing-cards"></div>
+
+      <div class="eula-box">
+        <strong>⚠️ Fontos tájékoztató:</strong> A program aktív fejlesztés alatt áll (Beta), folyamatosan bővül és javul. A vásárlás saját felelősségre történik, digitális licenckulcs lévén nem visszatérítendő. A PC-s és Mobilos kulcsok ugyanabban a Bak3lit rendszerben működnek!
+      </div>
+    </main>
+
+    <!-- ===== TAB 4: LICENC & ÚTMUTATÓ ===== -->
+    <main id="tab-license" class="tab-content hidden">
+      <div class="card">
+        <div class="card-title">🔑 Aktív Licenc Adatai</div>
+        <div style="display:grid; gap:6px; font-size:13.5px; margin-bottom:12px;">
+          <div>👤 Tulajdonos: <strong id="lic-owner">-</strong></div>
+          <div>💎 Csomag: <strong id="lic-tier">-</strong></div>
+          <div>⏳ Állapot / Hátralévő: <strong id="lic-expiry" style="color:var(--green);">-</strong></div>
+          <div>📡 Online szerver: <strong id="lic-telemetry" style="color:var(--cyan);">Ellenőrzés...</strong></div>
+        </div>
+
+        <div class="hwid-box" style="margin-bottom:10px;">
+          <div>
+            <div style="font-size:11px; color:var(--text-dim);">A TE TELEFON-ID-D:</div>
+            <span id="lic-hwid" class="hwid-code">----</span>
+          </div>
+          <button id="btn-copy-hwid-lic" class="btn btn-cyan btn-sm">📋 Másolás</button>
+        </div>
+
+        <div style="display:flex; gap:8px;">
+          <button id="btn-sync-license" class="btn btn-ghost btn-sm" style="flex:1;">🔄 Frissítés / Hosszabbítás ellenőrzés</button>
+          <button id="btn-change-key" class="btn btn-danger-ghost btn-sm">🔑 Kulcs csere</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">📲 Telepítés a telefonra (0 Ft — Play Áruház nélkül)</div>
+        <p style="margin:0 0 10px; font-size:13px; color:var(--text-dim);">
+          Tedd ki a telefonod főképernyőjére, és teljes képernyős, saját ikonos alkalmazásként indul!
+        </p>
+        <button id="btn-install-lic" class="btn btn-primary btn-full" style="margin-bottom:10px;">📲 Alkalmazás telepítése a telefonra</button>
+        <div style="font-size:12.5px; color:#d7d3ee; line-height:1.5;">
+          <b>Android (Chrome):</b> Kattints a fenti gombra, vagy a jobb felső <b>⋮ menü → „Alkalmazás telepítése” / „Hozzáadás a kezdőképernyőhöz”</b>.<br />
+          <b>iPhone (Safari):</b> Nyomj alul a <b>Megosztás (⬆)</b> gombra → <b>„Főképernyőhöz adás”</b>!
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">🎮 PS5 / Xbox Használati Útmutató (30 mp)</div>
+        <div class="step-item">
+          <div class="step-num">1</div>
+          <div><b>Kapcsold be a feliratot a konzolon!</b> A GTA 6 / játék menüjében kapcsold be a feliratokat (<i>Subtitles: ON</i>) — ha van háttere (<i>Subtitle Background</i>), még pontosabb!</div>
+        </div>
+        <div class="step-item">
+          <div class="step-num">2</div>
+          <div><b>Tedd le a telefont a TV / monitor elé</b> (egy kis tartóra vagy bárminek nekitámasztva), és válaszd a <b>📷 TV Felirat</b> módot. Használd a <b>🔍 Zoom</b> csúszkát, ha távolabb ülsz!</div>
+        </div>
+        <div class="step-item">
+          <div class="step-num">3</div>
+          <div><b>Húzd a zöld keretet pontosan a felirat sávjára</b> (a 4 sarkával méretezheted). Minél szorosabb a zöld keret a szöveg körül, annál gyorsabb és pontosabb!</div>
+        </div>
+        <div class="step-item">
+          <div class="step-num">4</div>
+          <div><b>Nyomd meg az ▶ INDÍTÁS gombot!</b> Ha nem akarsz kamerát állítani, válts a <b>🎤 TV Hang (Mikrofon)</b> módra és tedd a telefont a hangszóró közelébe.</div>
+        </div>
+      </div>
+
+      <div class="footer-brand">
+        Instal Fordito Comentáral • Mobil v1.0.0<br />
+        Készítette: <strong>Bak3lit</strong> • 💬 Discord: Hamarosan
+      </div>
+    </main>
+
+    <!-- BOTTOM NAVIGATION -->
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="tab-dub"><span class="ico">🎬</span>Szinkron</button>
+      <button class="nav-btn" data-tab="tab-settings"><span class="ico">🎙️</span>Hangok</button>
+      <button class="nav-btn" data-tab="tab-pricing"><span class="ico">💎</span>Csomagok</button>
+      <button class="nav-btn" data-tab="tab-license"><span class="ico">🔑</span>Licenc</button>
+    </nav>
+  </div>
+
+  <!-- ================= EXPIRED / REVOKED MODAL ================= -->
+  <div id="lockout-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2 id="lockout-title">⏳ Lejárt a licenced!</h2>
+      <p id="lockout-msg">A 15 perces próbaidőszakod lejárt. Küldd el a Telefon-ID-det Bak3litnek a hosszabbításhoz vagy új csomaghoz!</p>
+      <div class="hwid-box" style="margin-bottom:12px;">
+        <span id="lockout-hwid" class="hwid-code">----</span>
+        <button id="btn-copy-hwid-lockout" class="btn btn-cyan btn-sm">📋 Másolás</button>
+      </div>
+      <div id="lockout-poll-note" style="font-size:12px; color:var(--cyan); margin-bottom:12px;">
+        🔄 Automatikus ellenőrzés: ha Bak3lit meghosszabbítja a kulcsodat, az app magától kinyílik!
+      </div>
+      <div class="field">
+        <textarea id="lockout-key-input" class="input" rows="2" placeholder="Vagy illessz be új GTA6-... kulcsot" autocapitalize="off" spellcheck="false"></textarea>
+      </div>
+      <button id="btn-lockout-activate" class="btn btn-primary btn-full" style="margin-bottom:8px;">🔓 Új kulcs aktiválása</button>
+      <button id="btn-lockout-check" class="btn btn-ghost btn-full btn-sm">🔄 Hosszabbítás ellenőrzése most</button>
+    </div>
+  </div>
+
+  <!-- Tesseract.js v5 (lazy-used only when Camera OCR runs without Gemini Vision) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

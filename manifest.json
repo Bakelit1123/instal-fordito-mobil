@@ -1,0 +1,27 @@
+{
+  "name": "Instal Fordito Comentáral – Mobil",
+  "short_name": "Instal Fordító",
+  "description": "Élő magyar AI játékszinkron PS5, Xbox és konzol játékokhoz (TV felirat kamera-olvasó + élő hangfordító). Készítette: Bak3lit.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0918",
+  "theme_color": "#0b0918",
+  "lang": "hu-HU",
+  "categories": ["entertainment", "games", "utilities"],
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
