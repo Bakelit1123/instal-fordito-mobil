@@ -54,6 +54,16 @@ function writeCookie(name, val) {
 }
 
 export function getDeviceId() {
+  // Inside native Android APK, use permanent hardware-derived ANDROID_ID hash
+  try {
+    if (window.AndroidBridge && typeof window.AndroidBridge.getDeviceId === 'function') {
+      const nativeId = String(window.AndroidBridge.getDeviceId() || '').trim().toUpperCase();
+      if (/^[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/.test(nativeId)) {
+        return nativeId;
+      }
+    }
+  } catch {}
+
   let id = '';
   try { id = localStorage.getItem(LS_DEVICE_ID) || ''; } catch {}
   if (!/^[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/.test(id)) {

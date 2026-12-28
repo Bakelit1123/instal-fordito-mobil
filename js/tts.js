@@ -1,21 +1,28 @@
 // =========================================================================
-// Instal Fordito Comentáral – Mobil • Dupla Magyar Hangmotor (v1.0.1)
-// 1. Online MP3 Magyar Hang (100% minden telefonon és böngészőben szól!)
-// 2. Telefon beépített magyar hangja (javított Chrome/Android cancel-időzítéssel)
-// - Automatikus tartalék váltás, iOS/Android hang-feloldás, Visszhang-védelem
+// Instal Fordito Comentáral – Mobil • Háromszoros Magyar Hangmotor (v2.0.0)
+// 1. Natív Android APK-ban: Edge AI Neural (Noémi & Tamás – VALÓDI EMBERI HANG, 0% robot!)
+// 2. Böngészős tartalék: Online MP3 magyar hang
+// 3. Offline tartalék: Telefon beépített magyar hangja
 // =========================================================================
 
 import { normalizeHungarianSpeech } from './translator.js';
 
-// 1-sample silent WAV data URI to unlock HTMLAudioElement inside tap gestures (iOS/Android)
 const SILENT_WAV_URI =
   'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+export function hasNativeEdgeTts() {
+  return Boolean(
+    typeof window !== 'undefined' &&
+    window.AndroidBridge &&
+    typeof window.AndroidBridge.speakEdge === 'function'
+  );
+}
 
 export class MobileTtsEngine {
   constructor() {
     this.voices = [];
     this.huVoices = [];
-    this.selectedVoiceURI = 'online-mp3'; // Default: works on 100% of phones & browsers!
+    this.selectedVoiceURI = hasNativeEdgeTts() ? 'edge-auto' : 'online-mp3';
     this.rate = 1.10;
     this.volume = 1.0;
     this.interruptOnNewLine = true;
@@ -33,6 +40,12 @@ export class MobileTtsEngine {
     this._onVoicesReady = null;
     this._onError = null;
     this._seq = 0;
+
+    if (typeof window !== 'undefined') {
+      window.__onNativeSpeaking = (speaking) => {
+        this._setSpeaking(Boolean(speaking));
+      };
+    }
 
     if ('speechSynthesis' in window) {
       this.refreshVoices();
@@ -79,11 +92,9 @@ export class MobileTtsEngine {
     return score;
   }
 
-  /**
-   * Call inside a user tap (▶ INDÍTÁS / 🔊 Teszt hang) so iOS & Android allow hands-free audio.
-   * Never calls speechSynthesis.speak(' ') to avoid Chrome's same-tick cancel silent-drop bug!
-   */
   unlockAudio(skipSilentPlay = false) {
+    if (hasNativeEdgeTts()) return;
+
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC && !this._audioCtx) this._audioCtx = new AC();
@@ -111,12 +122,27 @@ export class MobileTtsEngine {
     }
   }
 
+  _resolveEdgeVoice(gender) {
+    const sel = this.selectedVoiceURI;
+    if (sel === 'hu-HU-NoemiNeural' || sel === 'hu-HU-TamasNeural') {
+      return sel;
+    }
+    if (this.genderPitchShift) {
+      if (gender === 'female') return 'hu-HU-NoemiNeural';
+      if (gender === 'male') return 'hu-HU-TamasNeural';
+    }
+    return 'hu-HU-TamasNeural';
+  }
+
   _pickDeviceVoice(gender) {
     if (this.huVoices.length === 0) this.refreshVoices();
     if (this.huVoices.length === 0) return null;
 
     if (
       this.selectedVoiceURI &&
+      this.selectedVoiceURI !== 'edge-auto' &&
+      this.selectedVoiceURI !== 'hu-HU-NoemiNeural' &&
+      this.selectedVoiceURI !== 'hu-HU-TamasNeural' &&
       this.selectedVoiceURI !== 'online-mp3' &&
       this.selectedVoiceURI !== 'device-auto'
     ) {
@@ -144,12 +170,27 @@ export class MobileTtsEngine {
     const mySeq = ++this._seq;
     this._clearTimers();
 
+    const sel = this.selectedVoiceURI || (hasNativeEdgeTts() ? 'edge-auto' : 'online-mp3');
+
+    // 1) Genuine Human Edge AI Neural Voices inside Android APK!
+    if (hasNativeEdgeTts() && (sel === 'edge-auto' || sel === 'hu-HU-NoemiNeural' || sel === 'hu-HU-TamasNeural')) {
+      const voiceName = this._resolveEdgeVoice(gender);
+      const ratePct = Math.max(-20, Math.min(55, Math.round(((Number(this.rate) || 1.1) - 1.0) * 100)));
+      const vol = Math.max(0.1, Math.min(1.0, Number(this.volume) || 1.0));
+      this._setSpeaking(true);
+      try {
+        window.AndroidBridge.speakEdge(text, voiceName, ratePct, 0, vol);
+      } catch {
+        this._setSpeaking(false);
+      }
+      return;
+    }
+
     if (this.interruptOnNewLine) {
       this._stopCurrentPlaybackOnly();
     }
 
-    const wantOnline = !this.selectedVoiceURI || this.selectedVoiceURI === 'online-mp3';
-    if (wantOnline) {
+    if (sel === 'online-mp3' || sel === 'edge-auto') {
       this._speakOnlineMp3(text, gender, mySeq).then((ok) => {
         if (!ok && mySeq === this._seq) {
           this._speakDeviceSynthesis(text, gender, mySeq, false);
@@ -236,7 +277,6 @@ export class MobileTtsEngine {
           else if (gender === 'female') rate = Math.min(1.55, rate + 0.03);
         }
         audio.playbackRate = rate;
-        // Safety timeout so audio never hangs forever on dropped connection
         const maxMs = Math.max(4000, Math.min(18000, chunk.length * 140));
         this._watchdog = setTimeout(() => done(true), maxMs);
 
@@ -313,7 +353,6 @@ export class MobileTtsEngine {
       const maxMs = Math.max(3500, Math.min(16000, text.length * 130));
       this._watchdog = setTimeout(markDone, maxMs);
 
-      // If browser silently dropped speechSynthesis (e.g. Chromium webview), auto-fallback to MP3!
       if (fallbackToOnlineOnFail) {
         setTimeout(() => {
           if (mySeq === this._seq && !started && !window.speechSynthesis.speaking) {
@@ -333,7 +372,6 @@ export class MobileTtsEngine {
       }
     };
 
-    // Wait 60ms after cancel() to avoid Chrome/Android silent-drop bug
     if (needsCancel) {
       this._cancelDelayTimer = setTimeout(doSpeak, 60);
     } else {
@@ -342,6 +380,9 @@ export class MobileTtsEngine {
   }
 
   _stopCurrentPlaybackOnly() {
+    if (hasNativeEdgeTts()) {
+      try { window.AndroidBridge.stopSpeech(); } catch {}
+    }
     try {
       this._audio.onended = null;
       this._audio.onerror = null;

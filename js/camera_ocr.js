@@ -10,6 +10,49 @@ import { readAndTranslateImageWithGemini } from './translator.js';
 
 const LS_ROI_KEY = 'ifc_mob_roi_v1';
 
+const _nativeOcrWaiters = new Map();
+let _nativeOcrSeq = 1;
+if (typeof window !== 'undefined') {
+  window.__onNativeOcr = (reqId, text) => {
+    const fn = _nativeOcrWaiters.get(reqId);
+    if (fn) {
+      _nativeOcrWaiters.delete(reqId);
+      fn(String(text || ''));
+    }
+  };
+}
+
+function hasNativeMlKitOcr() {
+  return Boolean(
+    typeof window !== 'undefined' &&
+    window.AndroidBridge &&
+    typeof window.AndroidBridge.ocrImage === 'function'
+  );
+}
+
+function recognizeWithMlKit(base64Jpeg) {
+  return new Promise((resolve) => {
+    const reqId = _nativeOcrSeq++;
+    const timeout = setTimeout(() => {
+      if (_nativeOcrWaiters.has(reqId)) {
+        _nativeOcrWaiters.delete(reqId);
+        resolve('');
+      }
+    }, 3500);
+    _nativeOcrWaiters.set(reqId, (txt) => {
+      clearTimeout(timeout);
+      resolve(txt);
+    });
+    try {
+      window.AndroidBridge.ocrImage(base64Jpeg, reqId);
+    } catch {
+      clearTimeout(timeout);
+      _nativeOcrWaiters.delete(reqId);
+      resolve('');
+    }
+  });
+}
+
 export class CameraOcrController {
   constructor(els, callbacks) {
     this.video = els.video;
@@ -250,12 +293,14 @@ export class CameraOcrController {
     this._lastFp = null;
     this._recentLines = [];
 
-    if (!this.useGeminiVision) {
+    if (!this.useGeminiVision && !hasNativeMlKitOcr()) {
       await this._ensureTesseractWorker();
     }
 
-    this.onStatus('📷 TV felirat figyelése aktív...');
-    this._scheduleNext(120);
+    this.onStatus(hasNativeMlKitOcr()
+      ? '📷 Google ML Kit TV-olvasó aktív (~50 ms)...'
+      : '📷 TV felirat figyelése aktív...');
+    this._scheduleNext(100);
   }
 
   stopOcrLoop() {
@@ -371,14 +416,14 @@ export class CameraOcrController {
     }
     this._lastFp = fp;
 
-    // For Gemini Vision: send clean color crop JPEG directly (reads even tilted/glaring TVs!)
-    if (this.useGeminiVision && this.geminiApiKey) {
+    // For Gemini Vision OR Native Google ML Kit: send clean color crop JPEG directly (10x sharper on TVs!)
+    if ((this.useGeminiVision && this.geminiApiKey) || hasNativeMlKitOcr()) {
       if (this.showDebug) {
         this.debugCanvas.width = targetW;
         this.debugCanvas.height = targetH;
         this.debugCanvas.getContext('2d').drawImage(this._cropCanvas, 0, 0);
       }
-      const dataUrl = this._cropCanvas.toDataURL('image/jpeg', 0.80);
+      const dataUrl = this._cropCanvas.toDataURL('image/jpeg', hasNativeMlKitOcr() ? 0.85 : 0.80);
       return { skip: false, jpegB64: dataUrl.split(',')[1] };
     }
 
@@ -425,6 +470,17 @@ export class CameraOcrController {
         if (gRes && gRes.huText && !this._isDuplicate(gRes.sourceText || gRes.huText)) {
           this._rememberLine(gRes.sourceText || gRes.huText);
           this.onSubtitle({ text: gRes.sourceText, preTranslated: gRes });
+        }
+        return;
+      }
+
+      if (hasNativeMlKitOcr() && frame.jpegB64) {
+        const rawText = await recognizeWithMlKit(frame.jpegB64);
+        if (!this.isRunning) return;
+        const cleaned = cleanOcrText(rawText, 90);
+        if (cleaned && !this._isDuplicate(cleaned)) {
+          this._rememberLine(cleaned);
+          this.onSubtitle({ text: cleaned, preTranslated: null });
         }
         return;
       }

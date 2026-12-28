@@ -1,4 +1,4 @@
-const CACHE_NAME = 'instal-fordito-mobil-v1.0.1';
+const CACHE_NAME = 'instal-fordito-mobil-v2.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',

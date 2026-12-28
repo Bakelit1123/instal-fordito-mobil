@@ -1,8 +1,7 @@
 // =========================================================================
 // Instal Fordito Comentáral – Mobil • Élő TV Hang Hallgató (Mikrofon mód)
-// - Folyamatos angol / idegen nyelvű beszédfelismerés konzol/TV mellől
-// - Beépített Visszhang-védelem (amíg magyarul beszél a telefon, nem hallja magát!)
-// - Gyors mondatlezárás (550 ms csend után azonnal fordít) + automata újraindulás
+// - Natív Android APK-ban: folyamatos Google SpeechRecognizer (Echo Guard!)
+// - Böngészőben: Web Speech API + automatikus újraindulás
 // =========================================================================
 
 const LANG_MAP = {
@@ -12,6 +11,14 @@ const LANG_MAP = {
   fr: 'fr-FR',
   hu: 'hu-HU'
 };
+
+function hasNativeMic() {
+  return Boolean(
+    typeof window !== 'undefined' &&
+    window.AndroidBridge &&
+    typeof window.AndroidBridge.startMic === 'function'
+  );
+}
 
 export class MicSttController {
   constructor(callbacks) {
@@ -28,31 +35,63 @@ export class MicSttController {
     this._lastCommittedNorm = '';
     this._lastCommittedAt = 0;
     this._restartTimer = null;
+
+    if (typeof window !== 'undefined') {
+      window.__onNativeMic = (type, text) => {
+        if (!this.isRunning && type !== 'idle' && type !== 'error') return;
+        if (type === 'listening') {
+          this.onState('listening', text || '🎤 Hallgatja a TV hangját...');
+        } else if (type === 'interim') {
+          if (this._echoPaused || Date.now() < this._echoResumeAt) return;
+          this.onInterim(`„${text}”`);
+          this._scheduleFastCommit(text);
+        } else if (type === 'final') {
+          if (this._interimTimer) { clearTimeout(this._interimTimer); this._interimTimer = null; }
+          this.onInterim('');
+          if (!this._echoPaused && Date.now() >= this._echoResumeAt) {
+            this._commitIfFresh(text);
+          }
+        } else if (type === 'error') {
+          this.onState('error', text || 'Mikrofon hiba.');
+        } else if (type === 'idle') {
+          this.onInterim('');
+          this.onState('idle', text || 'TV Hang Hallgató leállítva.');
+        }
+      };
+    }
   }
 
   static isSupported() {
-    return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    return hasNativeMic() || Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
   }
 
   setEchoPaused(isSpeaking) {
     this._echoPaused = Boolean(isSpeaking);
     if (!isSpeaking) {
-      // 420 ms room-echo cooldown after Hungarian TTS finishes
       this._echoResumeAt = Date.now() + 420;
+    }
+    if (hasNativeMic() && typeof window.AndroidBridge.setMicEchoPaused === 'function') {
+      try { window.AndroidBridge.setMicEchoPaused(Boolean(isSpeaking)); } catch {}
     }
   }
 
   start(sourceLang = 'en') {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      throw new Error(
-        'Ez a böngésző nem támogatja az élő mikrofonos beszédfelismerést! Használd Androidon a Chrome böngészőt, vagy válts a 📷 TV Felirat (Kamera) módra!'
-      );
-    }
-
     this.sourceLang = sourceLang || 'en';
     this.isRunning = true;
     this._lastCommittedNorm = '';
+
+    if (hasNativeMic()) {
+      window.AndroidBridge.startMic(this.sourceLang);
+      return;
+    }
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      throw new Error(
+        'Ez a böngésző nem támogatja az élő mikrofonos beszédfelismerést! Töltsd le az Android .apk appot a legjobb élményért!'
+      );
+    }
+
     this._startSession();
   }
 
@@ -60,6 +99,14 @@ export class MicSttController {
     this.isRunning = false;
     if (this._interimTimer) { clearTimeout(this._interimTimer); this._interimTimer = null; }
     if (this._restartTimer) { clearTimeout(this._restartTimer); this._restartTimer = null; }
+
+    if (hasNativeMic()) {
+      try { window.AndroidBridge.stopMic(); } catch {}
+      this.onInterim('');
+      this.onState('idle', 'TV Hang Hallgató leállítva.');
+      return;
+    }
+
     if (this._rec) {
       const r = this._rec;
       this._rec = null;
@@ -125,7 +172,6 @@ export class MicSttController {
         this.onState('error', '❌ Mikrofon engedély megtagadva! Engedélyezd a böngészőben.');
         return;
       }
-      // no-speech / network / aborted -> auto-restart smoothly in onend
     };
 
     rec.onend = () => {
@@ -162,14 +208,12 @@ export class MicSttController {
     if (!norm) return;
 
     const now = Date.now();
-    // Prevent speaking the same line twice when interim-commit is followed by isFinal
     if (
       now - this._lastCommittedAt < 4500 &&
       (norm === this._lastCommittedNorm ||
         norm.startsWith(this._lastCommittedNorm) ||
         this._lastCommittedNorm.startsWith(norm))
     ) {
-      // If the final version added a significant new clause at the end, speak only the delta!
       if (norm.startsWith(this._lastCommittedNorm) && norm.length > this._lastCommittedNorm.length + 12) {
         const delta = clean.slice(this._lastCommittedNorm.length).trim();
         this._lastCommittedNorm = norm;

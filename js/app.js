@@ -28,15 +28,25 @@ import {
 } from './telemetry.js';
 
 import { translateDialogue } from './translator.js';
-import { MobileTtsEngine } from './tts.js';
+import { MobileTtsEngine, hasNativeEdgeTts } from './tts.js';
 import { CameraOcrController } from './camera_ocr.js';
 import { MicSttController } from './mic_stt.js';
 
 const LS_SETTINGS_KEY = 'ifc_mob_settings_v1';
 
+const IS_NATIVE_APK = Boolean(
+  typeof window !== 'undefined' &&
+  window.AndroidBridge &&
+  typeof window.AndroidBridge.isNativeApp === 'function' &&
+  window.AndroidBridge.isNativeApp()
+);
+
+const APK_RELEASE_API = 'https://api.github.com/repos/Bakelit1123/instal-fordito-mobil/releases/latest';
+const APK_CURRENT_TAG = 'v2.0.0';
+
 const DEFAULT_SETTINGS = {
   mode: 'camera', // 'camera' | 'mic'
-  voiceURI: 'online-mp3',
+  voiceURI: hasNativeEdgeTts() ? 'edge-auto' : 'online-mp3',
   sourceLang: 'en',
   activeGame: 'PS5/Xbox • GTA 6',
   rate: 1.10,
@@ -44,7 +54,7 @@ const DEFAULT_SETTINGS = {
   interruptOnNewLine: true,
   genderPitchShift: true,
   threshold: 165,
-  intervalMs: 350,
+  intervalMs: IS_NATIVE_APK ? 250 : 350,
   geminiApiKey: '',
   useGeminiVision: false
 };
@@ -77,8 +87,11 @@ function loadSettings() {
     const raw = localStorage.getItem(LS_SETTINGS_KEY);
     if (raw) {
       const parsed = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-      // Auto-upgrade legacy 'auto' to universal online-mp3 so audio works on every device!
-      if (!parsed.voiceURI || parsed.voiceURI === 'auto') {
+      if (hasNativeEdgeTts()) {
+        if (!parsed.voiceURI || parsed.voiceURI === 'auto' || parsed.voiceURI === 'online-mp3') {
+          parsed.voiceURI = 'edge-auto';
+        }
+      } else if (!parsed.voiceURI || parsed.voiceURI === 'auto') {
         parsed.voiceURI = 'online-mp3';
       }
       return parsed;
@@ -116,6 +129,18 @@ async function copyText(txt, okMsg = '📋 Vágólapra másolva!') {
 
 // ===== PWA INSTALL PROMPT =====
 function setupPwaInstall() {
+  if (IS_NATIVE_APK) {
+    // Already running inside the native Android APK!
+    $('apk-download-act')?.classList.add('hidden');
+    $('apk-download-lic')?.classList.add('hidden');
+    $('pwa-install-card')?.classList.add('hidden');
+    $('act-install-banner')?.classList.add('hidden');
+    $('main-install-banner')?.classList.add('hidden');
+    $('btn-hdr-install')?.classList.add('hidden');
+    checkApkUpdate();
+    return;
+  }
+
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
@@ -166,8 +191,42 @@ function setupPwaInstall() {
   $('btn-install-lic').addEventListener('click', triggerInstall);
 }
 
+async function checkApkUpdate() {
+  try {
+    const r = await fetch(`${APK_RELEASE_API}?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) return;
+    const rel = await r.json();
+    const tag = String(rel?.tag_name || '').trim();
+    const asset = (rel?.assets || []).find((a) => String(a.name || '').toLowerCase().endsWith('.apk'));
+    if (tag && asset?.browser_download_url && compareSemver(tag, APK_CURRENT_TAG) > 0) {
+      $('apk-update-title').textContent = `🆕 Új Android frissítés: ${tag}!`;
+      $('apk-update-banner').classList.remove('hidden');
+      $('btn-apk-update').onclick = () => {
+        if (window.AndroidBridge?.openExternalUrl) {
+          window.AndroidBridge.openExternalUrl(asset.browser_download_url);
+        } else {
+          window.open(asset.browser_download_url, '_blank');
+        }
+      };
+    }
+  } catch {}
+}
+
+function compareSemver(a, b) {
+  const pa = String(a).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  }
+  return 0;
+}
+
 // ===== WAKE LOCK (KEEPS PHONE SCREEN ON DURING CONSOLE PLAY) =====
 async function acquireWakeLock() {
+  if (IS_NATIVE_APK && window.AndroidBridge?.setKeepScreenOn) {
+    try { window.AndroidBridge.setKeepScreenOn(true); } catch {}
+    return;
+  }
   try {
     if ('wakeLock' in navigator && !state.wakeLock) {
       state.wakeLock = await navigator.wakeLock.request('screen');
@@ -177,6 +236,9 @@ async function acquireWakeLock() {
 }
 
 function releaseWakeLock() {
+  if (IS_NATIVE_APK && window.AndroidBridge?.setKeepScreenOn) {
+    try { window.AndroidBridge.setKeepScreenOn(false); } catch {}
+  }
   try {
     if (state.wakeLock) {
       state.wakeLock.release();
@@ -672,12 +734,32 @@ function switchTab(tabId) {
 // ===== BOOTSTRAP & EVENT BINDING =====
 function populateVoiceSelect(voices) {
   const sel = $('sel-voice');
-  const cur = state.settings.voiceURI || 'online-mp3';
+  const defaultVal = hasNativeEdgeTts() ? 'edge-auto' : 'online-mp3';
+  const cur = state.settings.voiceURI || defaultVal;
   sel.innerHTML = '';
+
+  if (hasNativeEdgeTts()) {
+    const edgeAuto = document.createElement('option');
+    edgeAuto.value = 'edge-auto';
+    edgeAuto.textContent = '🎙️ Edge AI Neural – Auto (Lucia: Noémi / Jason: Tamás – 0% robot!)';
+    sel.appendChild(edgeAuto);
+
+    const noemi = document.createElement('option');
+    noemi.value = 'hu-HU-NoemiNeural';
+    noemi.textContent = '👩 Noémi – Valódi emberi női hang (Edge AI Neural)';
+    sel.appendChild(noemi);
+
+    const tamas = document.createElement('option');
+    tamas.value = 'hu-HU-TamasNeural';
+    tamas.textContent = '👨 Tamás – Valódi emberi férfi hang (Edge AI Neural)';
+    sel.appendChild(tamas);
+  }
 
   const onlineOpt = document.createElement('option');
   onlineOpt.value = 'online-mp3';
-  onlineOpt.textContent = '🌐 Online Magyar Hang (Ajánlott – minden telefonon szól!)';
+  onlineOpt.textContent = hasNativeEdgeTts()
+    ? '🌐 Online MP3 tartalék hang'
+    : '🌐 Online Magyar Hang (Böngészős)';
   sel.appendChild(onlineOpt);
 
   if (voices.length > 0) {
@@ -694,7 +776,7 @@ function populateVoiceSelect(voices) {
     }
   }
 
-  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : 'online-mp3';
+  sel.value = [...sel.options].some((o) => o.value === cur) ? cur : defaultVal;
 }
 
 function enterMainApp(license) {
@@ -933,8 +1015,14 @@ async function initApp() {
   $('btn-test-voice').onclick = () => {
     tts.unlockAudio(true);
     syncEngineSettings();
-    tts.speak('Szia Jason! Üdv Vice Cityben, a mobilos magyar szinkron tökéletesen működik!', 'female');
-    toast('🔊 Magyar teszthang lejátszása...', 'ok');
+    tts.speak('Szia Jason! Üdv Vice Cityben, ez már valódi emberi magyar hang!', 'female');
+    toast(hasNativeEdgeTts() ? '👩 Noémi (Edge AI Neural) teszt...' : '🔊 Női teszthang lejátszása...', 'ok');
+  };
+  $('btn-test-voice-male').onclick = () => {
+    tts.unlockAudio(true);
+    syncEngineSettings();
+    tts.speak('Megyünk Lucia, csak vigyázz magad mögé!', 'male');
+    toast(hasNativeEdgeTts() ? '👨 Tamás (Edge AI Neural) teszt...' : '🔊 Férfi teszthang lejátszása...', 'ok');
   };
 
   // License tab actions

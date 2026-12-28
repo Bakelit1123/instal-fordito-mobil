@@ -1,0 +1,10 @@
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/www/
+android/local.properties
+*.apk
+*.aab
+*.jks
+*.keystore
+android_keystore.json

@@ -23,7 +23,15 @@
       <div class="act-hero">
         <img src="./assets/icon-192.png" alt="Instal Fordito" />
         <h1>Instal Fordito Comentáral</h1>
-        <p>📱 Mobil &amp; Konzol Kiadás (PS5 • Xbox • Switch) • v1.0.1</p>
+        <p>📱 Mobil &amp; Konzol Kiadás (PS5 • Xbox • Switch) • v2.0.0</p>
+      </div>
+
+      <div id="apk-download-act" class="install-banner" style="margin: 0 0 12px 0; background: linear-gradient(135deg, rgba(34,229,139,0.18), rgba(0,215,245,0.16)); border-color: rgba(34,229,139,0.55);">
+        <div class="install-banner-text">
+          <strong>🤖 Android App (.apk) — Valódi Emberi Hang!</strong>
+          Noémi &amp; Tamás (0% robot) + Google ML Kit TV-olvasó!
+        </div>
+        <a id="btn-apk-dl-act" href="https://github.com/Bakelit1123/instal-fordito-mobil/releases/latest/download/Instal-Fordito-Mobil.apk" class="btn btn-start btn-sm" style="text-decoration:none; font-size:12.5px; padding:8px 12px;">⬇ APK</a>
       </div>
 
       <div id="act-install-banner" class="install-banner hidden" style="margin: 0 0 12px 0;">
@@ -92,7 +100,7 @@
           <div style="min-width:0;">
             <div class="brand-title">Instal Fordito Mobil</div>
             <div class="brand-sub">
-              <span>PS5 / Xbox • v1.0.1</span>
+              <span>PS5 / Xbox • v2.0.0</span>
               <span id="hdr-tier-pill" class="pill vip">👑 VIP</span>
             </div>
           </div>
@@ -105,6 +113,14 @@
         <span id="hdr-timer" class="timer-txt">⏳ Betöltés...</span>
       </div>
     </header>
+
+    <div id="apk-update-banner" class="install-banner hidden" style="background: linear-gradient(135deg, rgba(34,229,139,0.18), rgba(255,59,141,0.18)); border-color: rgba(34,229,139,0.55);">
+      <div class="install-banner-text">
+        <strong id="apk-update-title">🆕 Új Android frissítés érhető el!</strong>
+        Kattints a gombra a legfrissebb .apk letöltéséhez.
+      </div>
+      <button id="btn-apk-update" class="btn btn-start btn-sm" style="font-size:12px; padding:8px 11px;">⬇ Frissítés</button>
+    </div>
 
     <div id="main-install-banner" class="install-banner hidden">
       <div class="install-banner-text">
@@ -265,8 +281,9 @@
           </label>
         </div>
 
-        <div style="margin-top:12px;">
-          <button id="btn-test-voice" class="btn btn-cyan btn-full">🔊 Teszt hang (Lucia &amp; Jason)</button>
+        <div style="margin-top:12px; display:flex; gap:8px;">
+          <button id="btn-test-voice" class="btn btn-cyan" style="flex:1;">🔊 Teszt: Noémi (Női)</button>
+          <button id="btn-test-voice-male" class="btn btn-primary" style="flex:1;">🔊 Teszt: Tamás (Férfi)</button>
         </div>
       </div>
 
@@ -355,7 +372,15 @@
         </div>
       </div>
 
-      <div class="card">
+      <div id="apk-download-lic" class="card" style="border-color: rgba(34,229,139,0.45);">
+        <div class="card-title" style="color:var(--green);">🤖 Android App (.apk) — Valódi Emberi Hang!</div>
+        <p style="margin:0 0 10px; font-size:13px; color:#dcd8f5;">
+          Android telefonra töltsd le a natív <b>.apk</b> appot: <b>Edge AI Neural (Noémi &amp; Tamás)</b> emberi hang + <b>Google ML Kit</b> gyors TV felirat-olvasó (0 Ft, Play Áruház nélkül)!
+        </p>
+        <a href="https://github.com/Bakelit1123/instal-fordito-mobil/releases/latest/download/Instal-Fordito-Mobil.apk" class="btn btn-start btn-full" style="text-decoration:none;">⬇ Instal-Fordito-Mobil.apk letöltése</a>
+      </div>
+
+      <div id="pwa-install-card" class="card">
         <div class="card-title">📲 Telepítés a telefonra (0 Ft — Play Áruház nélkül)</div>
         <p style="margin:0 0 10px; font-size:13px; color:var(--text-dim);">
           Tedd ki a telefonod főképernyőjére, és teljes képernyős, saját ikonos alkalmazásként indul!
@@ -388,7 +413,7 @@
       </div>
 
       <div class="footer-brand">
-        Instal Fordito Comentáral • Mobil v1.0.1<br />
+        Instal Fordito Comentáral • Mobil v2.0.0<br />
         Készítette: <strong>Bak3lit</strong> • 💬 Discord: Hamarosan
       </div>
     </main>
