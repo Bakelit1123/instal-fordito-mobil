@@ -48,12 +48,12 @@ const IS_SCREEN_SUPPORTED = Boolean(
 );
 
 const APK_RELEASE_API = 'https://api.github.com/repos/Bakelit1123/instal-fordito-mobil/releases/latest';
-const APK_CURRENT_TAG = 'v2.3.0';
+const APK_CURRENT_TAG = 'v2.3.1';
 
 const DEFAULT_SETTINGS = {
-  settingsRev: 2,
+  settingsRev: 3,
   mode: IS_SCREEN_SUPPORTED ? 'screen' : 'camera', // 'screen' | 'camera' | 'mic'
-  screenZone: '70-97',
+  screenZone: '12-96',
   voiceURI: hasNativeEdgeTts() ? 'edge-auto' : 'online-mp3',
   sourceLang: 'en',
   activeGame: 'PS5/Xbox • GTA 6',
@@ -106,8 +106,9 @@ function loadSettings() {
       } else if (!parsed.voiceURI || parsed.voiceURI === 'auto') {
         parsed.voiceURI = 'online-mp3';
       }
-      if (!parsed.settingsRev || parsed.settingsRev < 2) {
-        parsed.settingsRev = 2;
+      if (!parsed.settingsRev || parsed.settingsRev < 3) {
+        parsed.settingsRev = 3;
+        parsed.screenZone = '12-96';
         if (IS_SCREEN_SUPPORTED) parsed.mode = 'screen';
       }
       if (!IS_SCREEN_SUPPORTED && parsed.mode === 'screen') {
@@ -663,9 +664,9 @@ async function startDubbing() {
 
   try {
     if (state.settings.mode === 'screen' && IS_SCREEN_SUPPORTED) {
-      const [topStr, botStr] = String(state.settings.screenZone || '70-97').split('-');
-      const topPct = parseInt(topStr, 10) || 70;
-      const botPct = parseInt(botStr, 10) || 97;
+      const [topStr, botStr] = String(state.settings.screenZone || '12-96').split('-');
+      const topPct = parseInt(topStr, 10) || 12;
+      const botPct = parseInt(botStr, 10) || 96;
       const ratePct = Math.max(-20, Math.min(55, Math.round(((Number(state.settings.rate) || 1.15) - 1.0) * 100)));
       const vol = Math.max(0.1, Math.min(1.0, Number(state.settings.volume) || 1.0));
       const genderShift = Boolean(state.license?.isPro && state.settings.genderPitchShift);
@@ -1198,7 +1199,7 @@ async function initApp() {
     $('mode-screen-btn').classList.remove('hidden');
     $('mode-tabs').classList.add('three-cols');
   }
-  $('sel-screen-zone').value = state.settings.screenZone || '70-97';
+  $('sel-screen-zone').value = state.settings.screenZone || '12-96';
   $('sel-screen-zone').onchange = (e) => {
     state.settings.screenZone = e.target.value;
     saveSettings();

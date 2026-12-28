@@ -11,8 +11,8 @@ android {
         applicationId = "hu.bak3lit.instalfordito.mobil"
         minSdk = 26
         targetSdk = 34
-        versionCode = 230
-        versionName = "2.3.0"
+        versionCode = 231
+        versionName = "2.3.1"
     }
 
     signingConfigs {

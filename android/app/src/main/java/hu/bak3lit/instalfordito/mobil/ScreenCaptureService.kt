@@ -21,7 +21,10 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
+import android.view.Display
+import android.view.WindowManager
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.ArrayDeque
@@ -30,9 +33,12 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Zero-Camera Background Screen-Reading Service (v2.3.0).
- * Reads digital subtitles straight off PS Remote Play, Chiaki, Xbox App, or YouTube
- * using Android MediaProjection + on-device Google ML Kit (~35 ms) + NativeTranslator + Edge AI Neural!
+ * Zero-Camera Background Screen-Reading Service (v2.3.1).
+ * Fixes Android 14/15 Single-App Screen Sharing (YouTube portrait/landscape, PS Remote Play, Chiaki, Xbox):
+ *  - DisplayListener tracks real portrait <-> landscape rotations immediately
+ *  - OnImageAvailableListener + safety poll never misses frames
+ *  - Smart Auto Full-Screen mode finds subtitles anywhere (top video on portrait YT, middle letterbox, bottom PS5)
+ *  - Live notification diagnostics show exact frame size & recognized Hungarian text
  */
 class ScreenCaptureService : Service() {
 
@@ -56,6 +62,11 @@ class ScreenCaptureService : Service() {
         private const val CHANNEL_ID = "ifc_screen_dub"
         private const val NOTIF_ID = 2301
 
+        private val UI_NOISE_REGEX = Regex(
+            "^(subscribe|feliratkozás|megosztás|tetszik|share|like|dislike|comments?|hozzászólás|views?|megtekintés|remix|clip|download|letöltés|save|mentés|live|élő|auto|hq|hd|4k|cc|skip ads?|hirdetés kihagyása|up next|következő|\\d+:\\d+\\s*/\\s*\\d+:\\d+|\\d+:\\d+|\\d+[.,]?\\d*\\s*[kKmM]?\\s*(views|megtekintés|ezer|millió)?)$",
+            RegexOption.IGNORE_CASE
+        )
+
         @Volatile var isRunning: Boolean = false
         @Volatile var onStateCallback: ((running: Boolean, message: String) -> Unit)? = null
         @Volatile var onRawOcrCallback: ((text: String) -> Unit)? = null
@@ -68,6 +79,7 @@ class ScreenCaptureService : Service() {
     private var bgHandler: Handler? = null
     private val dialogueExec = Executors.newCachedThreadPool()
 
+    private var displayManager: DisplayManager? = null
     private var mediaProjection: MediaProjection? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
@@ -81,26 +93,45 @@ class ScreenCaptureService : Service() {
     private var genderShift = true
     private var geminiKey = ""
     private var allowGemini = false
-    private var zoneTopFrac = 0.70f
-    private var zoneBottomFrac = 0.97f
+    private var zoneTopFrac = 0.12f
+    private var zoneBottomFrac = 0.96f
     private var trialRemSecs = -1
 
     private var captureWidth = 720
     private var captureHeight = 1280
     private var captureDensity = 320
+    private var frameCount = 0
 
     private val ocrBusy = AtomicBoolean(false)
     private val activeReqSeq = AtomicInteger(0)
     private var lastFingerprint: IntArray? = null
+    private var lastFrameProcessMs = 0L
     private var lastScanMs = 0L
     private val recentLines = ArrayDeque<String>()
     private var reusableRowBitmap: Bitmap? = null
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == Display.DEFAULT_DISPLAY && isRunning && mediaProjection != null) {
+                bgHandler?.post {
+                    if (!isRunning || mediaProjection == null) return@post
+                    val (nw, nh) = computeTargetCaptureSize()
+                    if (nw != captureWidth || nh != captureHeight) {
+                        lastFingerprint = null
+                        setupVirtualDisplay()
+                    }
+                }
+            }
+        }
+    }
 
     private val captureRunnable = object : Runnable {
         override fun run() {
             if (!isRunning) return
             tryCaptureFrame()
-            bgHandler?.postDelayed(this, 280L)
+            bgHandler?.postDelayed(this, 320L)
         }
     }
 
@@ -127,8 +158,18 @@ class ScreenCaptureService : Service() {
         bgThread = ht
         bgHandler = Handler(ht.looper)
 
+        displayManager = getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        displayManager?.registerDisplayListener(displayListener, mainHandler)
+
         NativeTranslator.preWarm()
-        edgeTts = EdgeTtsPlayer(this).also { it.preWarm() }
+        edgeTts = EdgeTtsPlayer(this).also { player ->
+            player.onStatus = { engine, detail ->
+                if (engine.contains("⚠")) {
+                    updateNotification("$engine: $detail")
+                }
+            }
+            player.preWarm()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -145,9 +186,9 @@ class ScreenCaptureService : Service() {
             genderShift = intent.getBooleanExtra(EXTRA_GENDER_SHIFT, true)
             geminiKey = intent.getStringExtra(EXTRA_GEMINI_KEY) ?: ""
             allowGemini = intent.getBooleanExtra(EXTRA_ALLOW_GEMINI, false)
-            zoneTopFrac = (intent.getIntExtra(EXTRA_ZONE_TOP_PCT, 70).coerceIn(20, 88)) / 100f
-            zoneBottomFrac = (intent.getIntExtra(EXTRA_ZONE_BOTTOM_PCT, 97).coerceIn(35, 100)) / 100f
-            if (zoneBottomFrac <= zoneTopFrac + 0.08f) zoneBottomFrac = (zoneTopFrac + 0.20f).coerceAtMost(1.0f)
+            zoneTopFrac = (intent.getIntExtra(EXTRA_ZONE_TOP_PCT, 12).coerceIn(5, 88)) / 100f
+            zoneBottomFrac = (intent.getIntExtra(EXTRA_ZONE_BOTTOM_PCT, 96).coerceIn(25, 100)) / 100f
+            if (zoneBottomFrac <= zoneTopFrac + 0.08f) zoneBottomFrac = (zoneTopFrac + 0.25f).coerceAtMost(1.0f)
             trialRemSecs = intent.getIntExtra(EXTRA_TRIAL_REM_SECS, -1)
 
             val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
@@ -163,8 +204,8 @@ class ScreenCaptureService : Service() {
                 return START_NOT_STICKY
             }
 
-            // Android 14+ STRICT ORDER 1: call startForeground BEFORE getMediaProjection!
-            val notif = buildNotification("🟢 Képernyő-olvasó aktív — válts át PS Remote Play / Xbox / YouTube-ra!")
+            // Android 14+ STRICT ORDER 1: startForeground BEFORE getMediaProjection
+            val notif = buildNotification("🟢 Képernyő-olvasó aktív — kapcsold be a feliratot (CC) a videón / játékon!")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             } else {
@@ -178,7 +219,7 @@ class ScreenCaptureService : Service() {
                     ?: throw IllegalStateException("MediaProjection null")
                 mediaProjection = mp
 
-                // Android 14+ STRICT ORDER 2: register callback BEFORE createVirtualDisplay!
+                // Android 14+ STRICT ORDER 2: registerCallback BEFORE createVirtualDisplay
                 mp.registerCallback(object : MediaProjection.Callback() {
                     override fun onStop() {
                         mainHandler.post {
@@ -188,6 +229,7 @@ class ScreenCaptureService : Service() {
                 }, bgHandler)
 
                 isRunning = true
+                frameCount = 0
                 lastFingerprint = null
                 recentLines.clear()
                 setupVirtualDisplay()
@@ -201,7 +243,7 @@ class ScreenCaptureService : Service() {
                 }
 
                 mainHandler.post {
-                    onStateCallback?.invoke(true, "🟢 Háttérben fut! Válts át PS Remote Play / Xbox / YouTube-ra!")
+                    onStateCallback?.invoke(true, "🟢 Háttérben fut! Kapcsold be a feliratot (CC) YouTube-on / PS5-ön!")
                 }
             } catch (e: Throwable) {
                 stopSelfClean("⚠ Képernyő-olvasó indítási hiba: ${e.message ?: e.javaClass.simpleName}")
@@ -223,17 +265,32 @@ class ScreenCaptureService : Service() {
         }
     }
 
-    private fun setupVirtualDisplay() {
-        val dm = resources.displayMetrics
-        val rawW = dm.widthPixels.coerceAtLeast(320)
-        val rawH = dm.heightPixels.coerceAtLeast(320)
-        captureDensity = dm.densityDpi.coerceAtLeast(160)
+    private fun computeTargetCaptureSize(): Pair<Int, Int> {
+        val rawW: Int
+        val rawH: Int
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val bounds = wm.maximumWindowMetrics.bounds
+            rawW = bounds.width().coerceAtLeast(320)
+            rawH = bounds.height().coerceAtLeast(320)
+        } else {
+            val dm = resources.displayMetrics
+            rawW = dm.widthPixels.coerceAtLeast(320)
+            rawH = dm.heightPixels.coerceAtLeast(320)
+        }
+        captureDensity = resources.displayMetrics.densityDpi.coerceAtLeast(160)
 
-        // Scale long edge to max 1280px (razor-sharp digital letters, very low RAM/CPU)
         val longEdge = maxOf(rawW, rawH)
         val scale = if (longEdge > 1280) 1280f / longEdge else 1.0f
-        captureWidth = ((rawW * scale).toInt() / 2) * 2
-        captureHeight = ((rawH * scale).toInt() / 2) * 2
+        val w = (((rawW * scale).toInt() / 2) * 2).coerceAtLeast(320)
+        val h = (((rawH * scale).toInt() / 2) * 2).coerceAtLeast(320)
+        return w to h
+    }
+
+    private fun setupVirtualDisplay() {
+        val (w, h) = computeTargetCaptureSize()
+        captureWidth = w
+        captureHeight = h
 
         try { virtualDisplay?.release() } catch (_: Throwable) {}
         virtualDisplay = null
@@ -241,7 +298,14 @@ class ScreenCaptureService : Service() {
         imageReader = null
 
         val ir = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2)
+        ir.setOnImageAvailableListener({
+            val now = System.currentTimeMillis()
+            if (isRunning && !ocrBusy.get() && now - lastFrameProcessMs >= 260L) {
+                tryCaptureFrame()
+            }
+        }, bgHandler)
         imageReader = ir
+
         virtualDisplay = mediaProjection?.createVirtualDisplay(
             "InstalForditoScreen",
             captureWidth,
@@ -264,6 +328,12 @@ class ScreenCaptureService : Service() {
             null
         } ?: return
 
+        lastFrameProcessMs = System.currentTimeMillis()
+        frameCount++
+        if (frameCount == 1) {
+            updateNotification("📷 Képernyő OK (${captureWidth}×${captureHeight}) • Felirat figyelése...")
+        }
+
         var cropBmp: Bitmap?
         try {
             val plane = image.planes[0]
@@ -284,9 +354,9 @@ class ScreenCaptureService : Service() {
             buffer.rewind()
             full.copyPixelsFromBuffer(buffer)
 
-            val cx = (imgW * 0.06f).toInt().coerceIn(0, imgW - 16)
+            val cx = (imgW * 0.04f).toInt().coerceIn(0, imgW - 16)
             val cy = (imgH * zoneTopFrac).toInt().coerceIn(0, imgH - 16)
-            val cw = (imgW * 0.88f).toInt().coerceIn(16, imgW - cx)
+            val cw = (imgW * 0.92f).toInt().coerceIn(16, imgW - cx)
             val ch = (imgH * (zoneBottomFrac - zoneTopFrac)).toInt().coerceIn(16, imgH - cy)
 
             cropBmp = Bitmap.createBitmap(full, cx, cy, cw, ch)
@@ -305,13 +375,15 @@ class ScreenCaptureService : Service() {
         lastScanMs = System.currentTimeMillis()
         ocrBusy.set(true)
 
+        val isAutoFull = (zoneBottomFrac - zoneTopFrac) >= 0.65f
+        val bmpHeight = bmp.height
         val inputImage = InputImage.fromBitmap(bmp, 0)
         recognizer.process(inputImage)
             .addOnSuccessListener { visionText ->
-                val raw = visionText.textBlocks.flatMap { it.lines }.joinToString(" ") { it.text.trim() }.trim()
-                val cleaned = cleanOcrLine(raw)
+                val picked = extractSubtitleText(visionText, bmpHeight, isAutoFull)
+                val cleaned = cleanOcrLine(picked)
                 mainHandler.post {
-                    onRawOcrCallback?.invoke(cleaned.ifEmpty { raw.take(65) })
+                    onRawOcrCallback?.invoke(cleaned.ifEmpty { picked.take(65) })
                 }
                 if (cleaned.isNotEmpty() && !isDuplicate(cleaned)) {
                     rememberLine(cleaned)
@@ -322,6 +394,62 @@ class ScreenCaptureService : Service() {
                 try { bmp.recycle() } catch (_: Throwable) {}
                 ocrBusy.set(false)
             }
+    }
+
+    /**
+     * In Auto Full-Screen mode, picks clean subtitle lines while ignoring YouTube UI buttons/timers.
+     */
+    private fun extractSubtitleText(visionText: Text, imgHeight: Int, isAutoFull: Boolean): String {
+        val allLines = visionText.textBlocks.flatMap { it.lines }
+            .mapNotNull { line ->
+                val t = line.text.trim()
+                if (t.isEmpty()) return@mapNotNull null
+                val box = line.boundingBox
+                val bottomY = box?.bottom ?: 0
+                Triple(t, bottomY, box?.height() ?: 0)
+            }
+
+        if (allLines.isEmpty()) return ""
+        if (!isAutoFull) {
+            return allLines.joinToString(" ") { it.first }
+        }
+
+        // Filter out obvious UI buttons / timestamps / view counts
+        val candidates = allLines.filter { (txt, _, _) ->
+            val clean = txt.trim()
+            if (clean.length < 3) return@filter false
+            if (UI_NOISE_REGEX.matches(clean)) return@filter false
+            val letters = clean.count { it.isLetter() }
+            if (letters < 3) return@filter false
+            if (letters.toFloat() / clean.length < 0.55f) return@filter false
+            true
+        }
+        if (candidates.isEmpty()) return ""
+
+        // Group closely positioned lines (within 9% of height) and prefer the bottom-most subtitle cluster
+        // In portrait YouTube, video subtitles are usually in upper half (15%..45%), whereas comments are below
+        val sorted = candidates.sortedBy { it.second }
+        val clusters = ArrayList<MutableList<Triple<String, Int, Int>>>()
+        val maxGap = (imgHeight * 0.085f).toInt().coerceAtLeast(24)
+
+        for (item in sorted) {
+            val last = clusters.lastOrNull()
+            if (last != null && (item.second - last.last().second) <= maxGap && last.size < 3) {
+                last.add(item)
+            } else {
+                clusters.add(mutableListOf(item))
+            }
+        }
+
+        // Prefer clusters that look like dialogue sentences (2+ words, reasonable length 8..160 chars)
+        val dialogueClusters = clusters.filter { c ->
+            val joined = c.joinToString(" ") { it.first }
+            val words = joined.split(Regex("\\s+")).filter { it.length >= 2 }
+            joined.length in 5..180 && words.size >= 2
+        }
+
+        val chosen = (dialogueClusters.lastOrNull() ?: clusters.lastOrNull()) ?: return ""
+        return chosen.joinToString(" ") { it.first }
     }
 
     private fun hasChangedEnough(bmp: Bitmap): Boolean {
@@ -358,7 +486,7 @@ class ScreenCaptureService : Service() {
         val prev = lastFingerprint
         lastFingerprint = fp
         if (prev == null) return true
-        if (System.currentTimeMillis() - lastScanMs > 1200L) return true
+        if (System.currentTimeMillis() - lastScanMs > 1100L) return true
 
         var diff = 0
         for (i in 0 until 256) {
@@ -516,6 +644,7 @@ class ScreenCaptureService : Service() {
             Notification.Builder(this)
         }
 
+        @Suppress("DEPRECATION")
         return builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle("Instal Fordító • Képernyő-olvasó")
@@ -536,6 +665,7 @@ class ScreenCaptureService : Service() {
     override fun onDestroy() {
         isRunning = false
         activeReqSeq.incrementAndGet()
+        try { displayManager?.unregisterDisplayListener(displayListener) } catch (_: Throwable) {}
         bgHandler?.removeCallbacksAndMessages(null)
         mainHandler.removeCallbacksAndMessages(null)
         tearDownProjection()
